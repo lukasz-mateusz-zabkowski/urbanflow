@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { FileSource, PMTiles } from 'pmtiles';
+import { PMTiles } from 'pmtiles';
 import { GameMap } from '../public/js/map.js';
 import {
   MapLibreAtlasCityAdapter,
@@ -37,7 +37,16 @@ test('Atlas City style uses local Shortbread vector layers and labels illustrati
 
 test('PMTiles header identifies the committed payload as a valid local vector tile archive', async () => {
   const bytes = await readFile(new URL('../public/data/atlas-city/krakow-shortbread.pmtiles', import.meta.url));
-  const archive = new PMTiles(new FileSource(new File([bytes], 'krakow-shortbread.pmtiles')));
+  // FileSource intentionally wraps the browser File API; use the package's
+  // Source interface here so this archive integrity test also runs on Node 18.
+  const source = {
+    getKey: () => 'krakow-shortbread.pmtiles',
+    getBytes: async (offset, length) => {
+      const chunk = bytes.subarray(offset, offset + length);
+      return { data: chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength) };
+    }
+  };
+  const archive = new PMTiles(source);
   const header = await archive.getHeader();
   assert.equal(header.tileType, 1, 'PMTiles should contain vector MVT tiles');
   assert.equal(header.minZoom, 0);
