@@ -9,7 +9,8 @@
 - Base commit: `85a983ea906d00d9a6f31fe81738f2ac5fd60d2d`
 - Branch: `feature/alpha-2.10.0-maplibre-city`
 - Implementation commit: `2fc436455568143760205f7226c1a2f70d443c1e`.
-- Final branch SHA: to be filled after the report commit.
+- Tested implementation SHA: `192b357cb778c9a909fda0bda524046f582bcb26`.
+- This report update is documentation-only; the final branch SHA is the follow-up commit containing the completed verification record.
 - Main was not changed. No tag, release, production deployment, Raspberry Pi operation, or Docker operation was performed.
 - The owner-provided reference images under `docs/visual-references/` were left untouched and are not included in the implementation commit.
 
@@ -48,12 +49,12 @@ The screen captures show the real OSM vector geography and working overlays, rat
 - `npm ci`: completed; 101 packages installed, 0 reported vulnerabilities. npm displayed an esbuild postinstall allow-scripts notice; installation succeeded.
 - `npm run build:maplibre`: PASS.
 - `npm test`: **336 passed, 0 failed**.
-- `npm run test:browser`: **63 passed, 0 failed**. Includes 3 new MapLibre browser scenarios; local PMTiles returned HTTP 206 range responses and rendered OSM/transit features.
+- `npm run test:browser`: **63 passed, 0 failed** after the Node 18 test fix. Includes 3 new MapLibre browser scenarios; local PMTiles returned HTTP 206 range responses and rendered OSM/transit features.
 - `npm run audit:all`: PASS, 0 vulnerabilities.
 - `npm run audit:production`: PASS, 0 vulnerabilities.
 - `git diff --check`: PASS.
 - Local candidate: `http://127.0.0.1:3116/`, bound only to `127.0.0.1`; `/health` returned version `2.10.0-alpha` and implementation SHA `2fc436455568143760205f7226c1a2f70d443c1e`. The index, CSS, main module, Leaflet, MapLibre module, and vector-data manifest all returned HTTP 200.
-- GitHub Actions: pending push; the final branch SHA and workflow result will be added after remote verification.
+- GitHub Actions for tested implementation SHA `192b357cb778c9a909fda0bda524046f582bcb26`: [run 46307222753](https://github.com/lukasz-mateusz-zabkowski/urbanflow/actions/runs/46307222753), **6/6 SUCCESS** (`test (18)`, `test (20)`, `test (22)`, `browser-test`, `security-audit`, `container-health`).
 
 ## Diagnosed issues and resolutions
 
@@ -61,6 +62,7 @@ The screen captures show the real OSM vector geography and working overlays, rat
 - A historic-marker filter treated empty string properties as present and produced visual clutter. The style now admits only explicit historic categories (`castle`, `monument`, `ruins`, `archaeological_site`).
 - The initial GeoJSON conversion of PMTiles tiles added unnecessary work for each tile. The adapter now uses MapLibre's native vector source with the PMTiles protocol and HTTP byte-range reads.
 - The tile budget was previously too restrictive for dense map regions. The native vector-source path avoids that client-side decoded-tile budget.
+- The first pushed workflow failed only in the new Node test because Node 18 has no browser `File` global (`ReferenceError: File is not defined`). The test now reads the PMTiles header through the package's `Source` interface using `ArrayBuffer` range data; it still validates the actual archive header and passes on Node 18, 20, 22, and locally on Node 24.
 
 ## Known limitations and risks
 
