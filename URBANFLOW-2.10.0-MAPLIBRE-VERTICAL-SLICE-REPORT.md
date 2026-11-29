@@ -8,7 +8,8 @@
 
 - Base commit: `85a983ea906d00d9a6f31fe81738f2ac5fd60d2d`
 - Branch: `feature/alpha-2.10.0-maplibre-city`
-- Final branch SHA: to be filled after commit.
+- Implementation commit: `2fc436455568143760205f7226c1a2f70d443c1e`.
+- Final branch SHA: to be filled after the report commit.
 - Main was not changed. No tag, release, production deployment, Raspberry Pi operation, or Docker operation was performed.
 - The owner-provided reference images under `docs/visual-references/` were left untouched and are not included in the implementation commit.
 
@@ -51,7 +52,8 @@ The screen captures show the real OSM vector geography and working overlays, rat
 - `npm run audit:all`: PASS, 0 vulnerabilities.
 - `npm run audit:production`: PASS, 0 vulnerabilities.
 - `git diff --check`: PASS.
-- GitHub Actions: not yet run for this branch commit; report to be updated after push and workflow completion.
+- Local candidate: `http://127.0.0.1:3116/`, bound only to `127.0.0.1`; `/health` returned version `2.10.0-alpha` and implementation SHA `2fc436455568143760205f7226c1a2f70d443c1e`. The index, CSS, main module, Leaflet, MapLibre module, and vector-data manifest all returned HTTP 200.
+- GitHub Actions: pending push; the final branch SHA and workflow result will be added after remote verification.
 
 ## Diagnosed issues and resolutions
 
