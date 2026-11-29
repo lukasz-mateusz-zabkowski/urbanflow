@@ -7,6 +7,8 @@ import { describePlace } from './place-profiles.js?v=10';
 import { landUseDominantUse, landUseLabel } from './land-use.js?v=1';
 import { buildManualTramGeometry, routeOnPlayerTramTracks } from './tramway.js?v=1';
 import { KRAKOW_STARTS } from './cities.js';
+import { MapRendererFacade } from './map-renderer.js';
+import { LeafletRendererAdapter } from './leaflet-renderer-adapter.js';
 
 const FRAME_MS = 50;
 const MAX_VEHICLES_PER_LINE = 12;
@@ -75,22 +77,27 @@ export class GameMap {
     this.markers = new Map(); this.lines = new Map(); this.vehicles = new Map(); this.orderMarkers = new Map(); this.tramControlMarkers = new Map();
     this.pointViews = new Map(); this.starterLayers = new Set(); this.effectTimers = new Set();
     this.visible = true; this.intersecting = true; this.frameId = null; this.lastFrame = 0; this.perspective = 'city';
-    this.map = L.map(elementId, { zoomControl: false, attributionControl: true, preferCanvas: true });
-    this.map.on('click', event => this.onMapClick?.(event.latlng));
-    this.map.on('zoomend', () => { if (this.currentPoints && this.currentGameState) this.renderPoints(this.currentPoints, this.currentGameState); });
+    this.renderer = new MapRendererFacade(new LeafletRendererAdapter(L), (error, operation) => {
+      console.error(`Renderer ${operation} failed:`, error);
+    });
+    this.renderer.initialize(elementId, { zoomControl: false, attributionControl: true, preferCanvas: true });
+    // Temporary compatibility surface for map panes, handles, and specialized Leaflet editing controls.
+    this.map = this.renderer.legacyMap;
+    this.renderer.on('click', event => this.onMapClick?.(event.latlng));
+    this.renderer.on('zoomend', () => { if (this.currentPoints && this.currentGameState) this.renderPoints(this.currentPoints, this.currentGameState); });
     this.dragMove = event => this.moveSegmentDrag(event.latlng);
     this.documentDragMove = event => {
-      if (this.dragState && this.element.contains(event.target)) this.moveSegmentDrag(this.map.mouseEventToLatLng(event));
+      if (this.dragState && this.element.contains(event.target)) this.moveSegmentDrag(this.renderer.mouseEventToLatLng(event));
     };
     this.dragEnd = event => this.finishSegmentDrag(event.latlng || (event.originalEvent?.changedTouches?.[0]
-      ? this.map.mouseEventToLatLng(event.originalEvent.changedTouches[0]) : null));
+      ? this.renderer.mouseEventToLatLng(event.originalEvent.changedTouches[0]) : null));
     this.documentDragEnd = event => {
       if (!this.dragState) return;
       const touch = event.changedTouches?.[0];
       const x = touch?.clientX ?? event.clientX, y = touch?.clientY ?? event.clientY;
       const bounds = this.element.getBoundingClientRect();
       const inside = Number.isFinite(x) && Number.isFinite(y) && x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
-      this.finishSegmentDrag(inside ? this.map.mouseEventToLatLng({ clientX: x, clientY: y }) : null);
+      this.finishSegmentDrag(inside ? this.renderer.mouseEventToLatLng({ clientX: x, clientY: y }) : null);
     };
     this.cancelDragOnEscape = event => {
       if (event.key === 'Escape' && this.dragState) {
@@ -99,7 +106,8 @@ export class GameMap {
         this.cancelSegmentDrag();
       }
     };
-    this.map.on('mousemove', this.dragMove).on('mouseup', this.dragEnd).on('touchmove', this.dragMove).on('touchend', this.dragEnd);
+    this.renderer.on('mousemove', this.dragMove); this.renderer.on('mouseup', this.dragEnd);
+    this.renderer.on('touchmove', this.dragMove); this.renderer.on('touchend', this.dragEnd);
     document.addEventListener('keydown', this.cancelDragOnEscape);
     document.addEventListener('mouseup', this.documentDragEnd);
     document.addEventListener('touchend', this.documentDragEnd);
@@ -115,14 +123,14 @@ export class GameMap {
     // A few small SVG paths allow feedback without per-frame route redraws.
     this.routeRenderer = L.svg({ padding: 0.3, pane: 'routes' });
     L.control.zoom({ position: 'bottomleft' }).addTo(this.map);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    this.renderer.addLayer('osm-world', L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-    }).addTo(this.map);
+    }));
     this.analysisRenderer = L.canvas({ padding: 0.4, pane: 'effects' });
-    this.analysisLayer = L.layerGroup().addTo(this.map);
-    this.tramTrackLayer = L.layerGroup().addTo(this.map);
-    this.tramControlLayer = L.layerGroup().addTo(this.map);
-    this.eventLayer = L.layerGroup().addTo(this.map);
+    this.analysisLayer = L.layerGroup(); this.renderer.addLayer('analytics', this.analysisLayer);
+    this.tramTrackLayer = L.layerGroup(); this.renderer.addLayer('player-infrastructure', this.tramTrackLayer);
+    this.tramControlLayer = L.layerGroup(); this.renderer.addLayer('atlas-decoration', this.tramControlLayer);
+    this.eventLayer = L.layerGroup(); this.renderer.addLayer('atlas-decoration', this.eventLayer);
     this.onVisibilityChange = () => this.syncAnimation();
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     if (typeof IntersectionObserver !== 'undefined') {
@@ -141,17 +149,17 @@ export class GameMap {
     this.stopAnimation(); this.state = null; this.clockSnapshot = null; this.pointsRendered = false;
     this.city = city; this.pointById = new Map(city.points.map(point => [point.id, point]));
     this.centerCity();
-    this.markers.forEach(marker => marker.remove());
-    this.orderMarkers.forEach(marker => marker.remove());
-    this.lines.forEach(line => { line.segmentHandles?.forEach(handle => handle.remove()); line.group.remove(); });
-    this.vehicles.forEach(vehicle => vehicle.marker.remove());
+    this.markers.forEach(marker => this.removeRendererLayer(marker));
+    this.orderMarkers.forEach(marker => this.removeRendererLayer(marker));
+    this.lines.forEach(line => { line.segmentHandles?.forEach(handle => handle.remove()); this.removeRendererLayer(line.group); });
+    this.vehicles.forEach(vehicle => this.removeRendererLayer(vehicle.marker));
     this.starterLayers.forEach(layer => layer.remove());
     this.effectTimers.forEach(timer => clearTimeout(timer)); this.effectTimers.clear();
     this.markers.clear(); this.pointViews.clear(); this.lines.clear(); this.vehicles.clear(); this.orderMarkers.clear(); this.starterLayers.clear();
     this.tramControlMarkers.clear(); this.tramControlLayer.clearLayers();
     this.analysisLayer.clearLayers(); this.eventLayer.clearLayers(); this.tramTrackLayer.clearLayers(); this.tramTrackSignature = ''; this.eventSignature = '';
     this.preview?.remove(); this.previewAccess?.remove(); this.preview = null; this.previewAccess = null;
-    this.previewSignature = ''; this.selectedLineId = null;
+    this.previewSignature = ''; this.selectedLineId = null; this.renderer.setSelection(null);
   }
 
   setLineClickHandler(callback) { this.onLineClick = callback; }
@@ -159,10 +167,15 @@ export class GameMap {
   setTramControlHandlers({ move, select, remove, cancel } = {}) {
     this.onTramControlMove = move; this.onTramControlSelect = select; this.onTramControlDelete = remove; this.onTramControlCancel = cancel;
   }
+  removeRendererLayer(layer) {
+    const role = this.renderer.roleFor(layer);
+    if (role) this.renderer.removeLayer(role, layer);
+    else layer?.remove?.();
+  }
   centerCity() {
     if (!this.city) return;
     const padding = this.element.clientWidth < 500 ? [30, 80] : [70, 70];
-    this.map.fitBounds(this.city.points.filter(p => p.type !== 'stop').map(p => [p.lat, p.lng]), { padding, maxZoom: this.city.zoom });
+    this.renderer.fitBounds(this.city.points.filter(p => p.type !== 'stop').map(p => [p.lat, p.lng]), { padding, maxZoom: this.city.zoom });
   }
   setPerspective(perspective) {
     this.perspective = perspective === 'regional' ? 'regional' : 'city';
@@ -181,13 +194,14 @@ export class GameMap {
     const points = selected
       ? [this.city.center, [selected.lat, selected.lng], ...(localHub ? [[localHub.lat, localHub.lng]] : [])]
       : [this.city.center, ...satellitePoints.map(point => [point.lat, point.lng])];
-    this.map.fitBounds(points, { padding, maxZoom: selected ? Math.min(this.city.zoom, 10) : Math.min(this.city.zoom, 9) });
+    this.renderer.fitBounds(points, { padding, maxZoom: selected ? Math.min(this.city.zoom, 10) : Math.min(this.city.zoom, 9) });
   }
   setVisible(visible) { this.visible = Boolean(visible); this.syncAnimation(); }
 
   highlightLine(id) {
     if (this.selectedLineId === id) return;
     this.selectedLineId = id;
+    this.renderer.setSelection(id ? { type: 'line', id } : null);
     this.lines.forEach((record, lineId) => {
       const selected = lineId === id;
       record.route.setStyle({ weight: selected ? 8 : 6 }); record.casing.setStyle({ weight: selected ? 13 : 10 });
@@ -226,11 +240,11 @@ export class GameMap {
     const selection = gameState.selectedNodes || [];
     const served = new Set(gameState.lines.flatMap(line => line.stops));
     const editing = new Set(gameState.lines.find(line => line.id === gameState.editingLineId)?.stops || []);
-    const renderedPoints = points.filter(point => point.type !== 'stop' || stopVisibleAtZoom(point, this.map.getZoom(),
+    const renderedPoints = points.filter(point => point.type !== 'stop' || stopVisibleAtZoom(point, this.renderer.getZoom(),
       served.has(point.id) || editing.has(point.id) || selection.includes(point.id)));
     const visible = new Set(renderedPoints.map(point => point.id));
-    this.markers.forEach((marker, id) => { if (!visible.has(id)) { marker.remove(); this.markers.delete(id); this.pointViews.delete(id); } });
-    this.orderMarkers.forEach((marker, id) => { if (!selection.includes(id)) { marker.remove(); this.orderMarkers.delete(id); } });
+    this.markers.forEach((marker, id) => { if (!visible.has(id)) { this.removeRendererLayer(marker); this.markers.delete(id); this.pointViews.delete(id); } });
+    this.orderMarkers.forEach((marker, id) => { if (!selection.includes(id)) { this.removeRendererLayer(marker); this.orderMarkers.delete(id); } });
     for (const point of renderedPoints) {
       const waiting = Math.round(gameState.passengers?.[point.id]?.waiting || 0);
       const order = selection.indexOf(point.id) + 1;
@@ -246,10 +260,10 @@ export class GameMap {
         const offset = point.markerOffsetY || 0;
         const leader = offset ? `<i class="node-leader" style="top:${22 - Math.max(0, offset)}px;height:${Math.abs(offset)}px"></i>` : '';
         const html = `<div class="node-hit" style="width:44px;height:44px;display:grid;place-items:center">${leader}<div class="map-node ${escapeHtml(point.type)}"><span class="node-label">${escapeHtml(point.name)}</span><b class="node-count"></b><i class="node-order" aria-hidden="true" hidden></i></div></div>`;
-        const marker = L.marker([point.lat, point.lng], {
-          keyboard: true, title: label, riseOnHover: true, pane: 'stops',
-          icon: L.divIcon({ className: 'node-icon', html, iconSize: [44, 44], iconAnchor: [22, 22 - offset] })
-        }).addTo(this.map).on('click', () => this.onPointClick?.(point.id));
+        const marker = this.renderer.drawStop({ id: point.id, role: 'atlas-decoration', position: [point.lat, point.lng], kind: 'marker',
+          options: { keyboard: true, title: label, riseOnHover: true, pane: 'stops' },
+          icon: L.divIcon({ className: 'node-icon', html, iconSize: [44, 44], iconAnchor: [22, 22 - offset] }) });
+        marker.on('click', () => this.onPointClick?.(point.id));
         const details = describePlace(point, this.city, this.state?.lines || [], 720);
         marker.bindTooltip(`<strong>${escapeHtml(details.name)}</strong><br>${escapeHtml(details.type)}<br>${escapeHtml(details.description)}`, { direction: 'top', offset: [0, -12], sticky: true, className: 'place-tooltip' });
         this.markers.set(point.id, marker);
@@ -273,8 +287,9 @@ export class GameMap {
     let marker = this.orderMarkers.get(point.id);
     const html = `<span class="route-order-badge" aria-hidden="true">${order}</span>`;
     if (!marker) {
-      marker = L.marker([point.lat, point.lng], { pane: 'ui', interactive: false, keyboard: false,
-        icon: L.divIcon({ className: 'route-order-icon', html, iconSize: [26, 26], iconAnchor: [13, 13] }) }).addTo(this.map);
+      marker = this.renderer.drawStop({ id: point.id, role: 'atlas-decoration', position: [point.lat, point.lng], kind: 'marker',
+        options: { pane: 'ui', interactive: false, keyboard: false },
+        icon: L.divIcon({ className: 'route-order-icon', html, iconSize: [26, 26], iconAnchor: [13, 13] }) });
       this.orderMarkers.set(point.id, marker);
     } else marker.setIcon(L.divIcon({ className: 'route-order-icon', html, iconSize: [26, 26], iconAnchor: [13, 13] }));
   }
@@ -289,9 +304,9 @@ export class GameMap {
       this.stopRenderer ||= L.svg({ padding: 0.4, pane: 'prospects' });
       // A transparent stroke enlarges the canvas hit area while the filled
       // circle keeps its compact visual radius.
-      marker = L.circleMarker([point.lat, point.lng], { renderer: this.stopRenderer, pane: 'prospects', color: '#fffefa',
-        fillOpacity: 1, bubblingMouseEvents: false, ...base })
-        .addTo(this.map).on('click', () => this.onPointClick?.(point.id));
+      marker = this.renderer.drawStop({ id: point.id, role: 'existing-transit', position: [point.lat, point.lng], kind: 'circle',
+        options: { renderer: this.stopRenderer, pane: 'prospects', color: '#fffefa', fillOpacity: 1, bubblingMouseEvents: false, ...base } });
+      marker.on('click', () => this.onPointClick?.(point.id));
       marker.bindTooltip(escapeHtml(label), { direction: 'top', offset: [0, -6] });
       this.markers.set(point.id, marker); marker._label = label; marker._key = `${order}|${overloaded}`;
       if (this.pointsRendered) { // nowo odkryty przystanek: krótki błysk
@@ -322,7 +337,7 @@ export class GameMap {
 
   renderLines(gameState, minuteOfDay) {
     const ids = new Set(gameState.lines.map(line => line.id));
-    this.lines.forEach((record, id) => { if (!ids.has(id)) { record.segmentHandles?.forEach(handle => handle.remove()); record.group.remove(); this.lines.delete(id); } });
+    this.lines.forEach((record, id) => { if (!ids.has(id)) { record.segmentHandles?.forEach(handle => handle.remove()); this.removeRendererLayer(record.group); this.lines.delete(id); } });
     let markerBudget = MAX_VEHICLE_MARKERS; const vehicleIds = new Set();
     for (const line of gameState.lines) {
       const transport = TRANSPORT_TYPES[line.type]; if (!transport) continue;
@@ -348,19 +363,20 @@ export class GameMap {
       })();
       let record = this.lines.get(line.id);
       if (!record) {
-        const casing = L.polyline(display.roads, { renderer: this.routeRenderer, color: '#10201d', weight: 10, opacity: 0.78, lineCap: 'round', interactive: false });
-        const route = L.polyline(display.roads, { renderer: this.routeRenderer, color, weight: 6, opacity: 0.96, lineCap: 'round', className: 'transport-line route-road-geometry route-born' });
-        const access = L.polyline(display.access, { renderer: this.routeRenderer, pane: 'routes', color: '#f0a744', weight: 5,
-          opacity: 0.98, dashArray: '4 5', interactive: false, className: 'route-access-link', lineCap: 'round' });
-        const group = L.layerGroup([casing, route, access]).addTo(this.map);
+        const renderedRoute = this.renderer.drawRoute({ id: line.id, role: 'existing-transit', coordinates: display.roads, accessCoordinates: display.access,
+          renderer: this.routeRenderer, pane: 'routes',
+          casingStyle: { color: '#10201d', weight: 10, opacity: 0.78, lineCap: 'round', interactive: false },
+          routeStyle: { color, weight: 6, opacity: 0.96, lineCap: 'round', className: 'transport-line route-road-geometry route-born' },
+          accessStyle: { color: '#f0a744', weight: 5, opacity: 0.98, dashArray: '4 5', interactive: false, className: 'route-access-link', lineCap: 'round' },
+          onSelect: event => { L.DomEvent.stopPropagation(event); this.onLineClick?.(line.id); } });
+        const { casing, route, access, group } = renderedRoute;
         route.getElement()?.setAttribute('data-line-id', line.id);
         access.getElement()?.setAttribute('data-line-id', line.id);
-        route.on('click', event => { L.DomEvent.stopPropagation(event); this.onLineClick?.(line.id); });
-        record = { group, casing, route, access, signature, geometry, display, color }; this.lines.set(line.id, record);
+        record = Object.assign(renderedRoute, { signature, geometry, display, color }); this.lines.set(line.id, record);
         const effect = setTimeout(() => { route.getElement()?.classList.remove('route-born'); this.effectTimers.delete(effect); }, 900);
         this.effectTimers.add(effect);
       } else if (record.signature !== signature) {
-        record.casing.setLatLngs(display.roads); record.route.setLatLngs(display.roads); record.access.setLatLngs(display.access);
+        this.renderer.refreshGeometry(record, { coordinates: display.roads, accessCoordinates: display.access });
         record.geometry = geometry; record.display = display; record.signature = signature;
       }
       const selected = this.selectedLineId === line.id;
@@ -389,7 +405,8 @@ export class GameMap {
         const key = `${line.id}:${index}`; vehicleIds.add(key);
         let vehicle = this.vehicles.get(key); const iconSignature = `${line.type}|${color}`;
         if (!vehicle) {
-          const marker = L.marker(geometry.coordinates[0] || this.city.center, { pane: 'vehicles', interactive: false, keyboard: false, icon: this.vehicleIcon(transport, color) }).addTo(this.map);
+          const marker = this.renderer.drawVehicle({ id: key, role: 'existing-transit', position: geometry.coordinates[0] || this.city.center,
+            options: { pane: 'vehicles', interactive: false, keyboard: false }, icon: this.vehicleIcon(transport, color) });
           vehicle = { marker, iconSignature }; this.vehicles.set(key, vehicle);
         } else if (vehicle.iconSignature !== iconSignature) {
           vehicle.marker.setIcon(this.vehicleIcon(transport, color)); vehicle.iconSignature = iconSignature;
@@ -399,7 +416,7 @@ export class GameMap {
         vehicle.record = record; vehicle.index = Math.floor(index * record.activeFleet / count);
       }
     }
-    this.vehicles.forEach((vehicle, id) => { if (!vehicleIds.has(id)) { vehicle.marker.remove(); this.vehicles.delete(id); } });
+    this.vehicles.forEach((vehicle, id) => { if (!vehicleIds.has(id)) { this.removeRendererLayer(vehicle.marker); this.vehicles.delete(id); } });
   }
 
   syncSegmentHandles(record, selected) {
@@ -421,7 +438,7 @@ export class GameMap {
         element.style.pointerEvents = 'stroke'; element.style.cursor = 'grab';
         element.addEventListener('pointerdown', event => {
           event.preventDefault(); event.stopPropagation();
-          this.beginSegmentDrag(record.line.id, index, this.map.mouseEventToLatLng(event));
+          this.beginSegmentDrag(record.line.id, index, this.renderer.mouseEventToLatLng(event));
         });
       }
       handle.on('mousedown touchstart', event => {
@@ -439,8 +456,8 @@ export class GameMap {
     if (!line || this.selectedLineId !== lineId || segmentIndex >= line.stops.length - 1) return;
     const points = line.stops.map(id => this.pointById.get(id));
     if (!points[segmentIndex] || !points[segmentIndex + 1]) return;
-    this.dragState = { lineId, segmentIndex, points, wasDragging: this.map.dragging.enabled() };
-    this.map.dragging.disable();
+    this.dragState = { lineId, segmentIndex, points, wasDragging: this.renderer.isInteractionEnabled('dragging') };
+    this.renderer.setInteractionEnabled('dragging', false);
     this.element.classList.add('is-route-editing');
     this.dragPreview = L.polyline([[points[segmentIndex].lat, points[segmentIndex].lng], [latlng.lat, latlng.lng],
       [points[segmentIndex + 1].lat, points[segmentIndex + 1].lng]], { renderer: this.routeRenderer, pane: 'routes', color: '#efb84c', weight: 8,
@@ -482,7 +499,7 @@ export class GameMap {
     this.dragPreview?.remove(); this.dragPreview = null;
     this.dragTargets?.clearLayers();
     this.element.classList.remove('is-route-editing');
-    if (state?.wasDragging) this.map.dragging.enable();
+    if (state?.wasDragging) this.renderer.setInteractionEnabled('dragging', true);
   }
 
   renderAnalytics(points, gameState, minuteOfDay) {
@@ -696,8 +713,8 @@ export class GameMap {
           icon: L.divIcon({ className: 'tram-control-marker', iconSize: [34, 34], iconAnchor: [17, 17],
             html: `<span class="tram-control-handle" aria-hidden="true">${index + 1}</span>` }) }).addTo(this.tramControlLayer);
         marker.on('click', event => { L.DomEvent.stopPropagation(event); this.onTramControlSelect?.(index); });
-        marker.on('dragstart', () => { this.tramControlDrag = { marker, index, original: marker.getLatLng() }; this.map.dragging.disable(); });
-        marker.on('dragend', event => { this.map.dragging.enable(); this.tramControlDrag = null; this.onTramControlMove?.(index, event.target.getLatLng()); });
+        marker.on('dragstart', () => { this.tramControlDrag = { marker, index, original: marker.getLatLng() }; this.renderer.setInteractionEnabled('dragging', false); });
+        marker.on('dragend', event => { this.renderer.setInteractionEnabled('dragging', true); this.tramControlDrag = null; this.onTramControlMove?.(index, event.target.getLatLng()); });
         marker.getElement()?.addEventListener('keydown', event => {
           if (event.key === 'Delete' || event.key === 'Backspace') {
             event.preventDefault(); event.stopPropagation(); this.onTramControlDelete?.(index);
@@ -705,7 +722,7 @@ export class GameMap {
             event.preventDefault(); event.stopPropagation(); this.onTramControlSelect?.(index);
           } else if (event.key === 'Escape' && this.tramControlDrag) {
             event.preventDefault(); event.stopPropagation();
-            this.tramControlDrag.marker.setLatLng(this.tramControlDrag.original); this.map.dragging.enable(); this.tramControlDrag = null;
+            this.tramControlDrag.marker.setLatLng(this.tramControlDrag.original); this.renderer.setInteractionEnabled('dragging', true); this.tramControlDrag = null;
             this.onTramControlCancel?.();
           }
         });
@@ -739,7 +756,7 @@ export class GameMap {
       const { line, metrics, geometry, activeFleet } = vehicle.record;
       const phase = vehiclePhase((line.ageMinutes ?? this.state.elapsedMinutes) + extraMinutes, vehicle.index, activeFleet, metrics.effectiveFrequency, metrics.travelMinutes, metrics.roundTripMinutes);
       const position = positionOnRoute(geometry, phase.progress, phase.direction); if (!position) return;
-      vehicle.marker.setLatLng(position.latlng); vehicle.heading?.style.setProperty('--heading', `${position.heading}deg`);
+      this.renderer.refreshGeometry(vehicle.marker, position.latlng); vehicle.heading?.style.setProperty('--heading', `${position.heading}deg`);
     });
   }
 
@@ -768,7 +785,7 @@ export class GameMap {
 
   invalidate() {
     clearTimeout(this.invalidateTimer);
-    this.invalidateTimer = setTimeout(() => { if (!this.destroyed) { this.map.invalidateSize(); this.syncAnimation(); } }, 50);
+    this.invalidateTimer = setTimeout(() => { if (!this.destroyed) { this.renderer.invalidateSize(); this.syncAnimation(); } }, 50);
   }
 
   destroy() {
@@ -781,7 +798,7 @@ export class GameMap {
     document.removeEventListener('pointerup', this.documentDragEnd);
     document.removeEventListener('visibilitychange', this.onVisibilityChange); clearTimeout(this.invalidateTimer); this.resizeObserver?.disconnect();
     this.effectTimers.forEach(timer => clearTimeout(timer)); this.effectTimers.clear();
-    this.lines.forEach(record => record.segmentHandles?.forEach(handle => handle.remove())); this.map.remove();
+    this.lines.forEach(record => record.segmentHandles?.forEach(handle => handle.remove())); this.renderer.dispose();
     this.markers.clear(); this.pointViews.clear(); this.orderMarkers.clear();
     this.lines.clear(); this.vehicles.clear(); this.starterLayers.clear(); this.state = null;
   }
