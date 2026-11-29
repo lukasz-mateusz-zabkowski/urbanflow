@@ -1,0 +1,124 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { FileSource, PMTiles } from 'pmtiles';
+import { GameMap } from '../public/js/map.js';
+import {
+  MapLibreAtlasCityAdapter,
+  buildAtlasCityStyle,
+  buildTransitFeatureCollection
+} from '../public/js/maplibre-atlas-adapter.js';
+
+test('versioned local Krakow PMTiles payload matches its manifest checksum and licensing metadata', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../public/data/atlas-city/manifest.json', import.meta.url), 'utf8'));
+  const tileArchive = await readFile(new URL('../public/data/atlas-city/krakow-shortbread.pmtiles', import.meta.url));
+  const sha256 = createHash('sha256').update(tileArchive).digest('hex');
+  assert.equal(tileArchive.subarray(0, 7).toString('ascii'), 'PMTiles');
+  assert.equal(tileArchive.byteLength, manifest.pmtilesBytes);
+  assert.equal(sha256, manifest.pmtilesSha256);
+  assert.equal(manifest.format, 'PMTiles v3, Shortbread vector tile schema 1.0');
+  assert.ok(manifest.attribution.includes('OpenStreetMap contributors'));
+  assert.ok(manifest.license.includes('ODbL'));
+});
+
+test('Atlas City style uses local Shortbread vector layers and labels illustrative building heights', () => {
+  const style = buildAtlasCityStyle('http://127.0.0.1:3106/data/atlas-city/krakow-shortbread.pmtiles');
+  assert.equal(style.sources.osm.type, 'vector');
+  assert.equal(style.sources.osm.url, 'pmtiles://http://127.0.0.1:3106/data/atlas-city/krakow-shortbread.pmtiles');
+  assert.equal(style.metadata['urbanflow:data-version'], 'bbbike-cracow-2026-11-29');
+  assert.ok(style.layers.some(layer => layer.id === 'osm-water' && layer['source-layer'] === 'water_polygons'));
+  assert.ok(style.layers.some(layer => layer.id === 'osm-streets' && layer['source-layer'] === 'streets'));
+  const buildings = style.layers.find(layer => layer.id === 'osm-buildings');
+  assert.equal(buildings.type, 'fill-extrusion');
+  assert.equal(buildings.paint['fill-extrusion-height'][0], 'interpolate');
+  assert.equal(buildings.metadata['urbanflow:height-is-illustrative'], true);
+});
+
+test('PMTiles header identifies the committed payload as a valid local vector tile archive', async () => {
+  const bytes = await readFile(new URL('../public/data/atlas-city/krakow-shortbread.pmtiles', import.meta.url));
+  const archive = new PMTiles(new FileSource(new File([bytes], 'krakow-shortbread.pmtiles')));
+  const header = await archive.getHeader();
+  assert.equal(header.tileType, 1, 'PMTiles should contain vector MVT tiles');
+  assert.equal(header.minZoom, 0);
+  assert.equal(header.maxZoom, 14);
+  assert.ok(header.minLon < 19.94 && header.maxLon > 19.94);
+  assert.ok(header.minLat < 50.06 && header.maxLat > 50.06);
+});
+
+test('transit overlay snapshots preserve route order, map coordinates, and source state', () => {
+  const snapshot = {
+    lines: [{ id: 'L1', color: '#ff6600', type: 'bus', coordinates: [[50.06, 19.94], [50.07, 19.96]] }],
+    stops: [{ id: 'S1', lineId: 'L1', position: [50.06, 19.94] }],
+    vehicles: [{ id: 'V1', lineId: 'L1', position: [50.065, 19.95] }]
+  };
+  const before = structuredClone(snapshot);
+  const collection = buildTransitFeatureCollection(snapshot);
+  assert.equal(collection.features.length, 3);
+  assert.deepEqual(collection.features[0].geometry.coordinates, [[19.94, 50.06], [19.96, 50.07]]);
+  assert.deepEqual(collection.features[1].geometry.coordinates, [19.94, 50.06]);
+  assert.deepEqual(snapshot, before);
+});
+
+test('MapLibre transit snapshots are throttled during frequent simulation renders', () => {
+  const updates = [];
+  const map = Object.create(GameMap.prototype);
+  Object.assign(map, {
+    mapLibrePreviewActive: true,
+    mapLibreAdapter: { updateTransit: snapshot => updates.push(snapshot) },
+    lastMapLibreSnapshotAt: 0,
+    mapLibreTransitSnapshot: () => ({ lines: [], stops: [], vehicles: [] })
+  });
+  map.syncMapLibrePreview(1000);
+  map.syncMapLibrePreview(1100);
+  map.syncMapLibrePreview(1219);
+  map.syncMapLibrePreview(1220);
+  assert.equal(updates.length, 2);
+});
+
+test('adapter registers the local PMTiles protocol and updates transit without mutating campaign state', async () => {
+  const calls = [];
+  const sources = new Map();
+  const handlers = new Map();
+  const map = {
+    on: (name, ...args) => { calls.push(['on', name]); if (typeof args.at(-1) === 'function') handlers.set(`${name}:${args.length > 1 ? String(args[0]) : ''}`, args.at(-1)); },
+    off: () => {},
+    addProtocol: () => calls.push(['protocol', 'pmtiles']),
+    addSource: (id, spec) => sources.set(id, { spec, setData: data => { sources.get(id).data = data; } }),
+    getSource: id => sources.get(id),
+    addLayer: layer => calls.push(['layer', layer.id]),
+    addControl: () => {},
+    remove: () => calls.push(['remove']),
+    getCenter: () => ({ lng: 19.94, lat: 50.06 }),
+    getZoom: () => 12,
+    resize: () => {},
+    setStyle: () => {},
+    flyTo: () => {},
+    fitBounds: () => {},
+    getCanvas: () => ({ addEventListener: () => {}, removeEventListener: () => {} }),
+    querySourceFeatures: () => []
+  };
+  const maplibregl = {
+    Map: class { constructor(options) { calls.push(['construct', options]); return map; } },
+    NavigationControl: class {},
+    addProtocol: (name, callback) => calls.push(['protocol', name, typeof callback]),
+    getVersion: () => '6.20.0',
+    Marker: class { setLngLat() { return this; } addTo() { return this; } remove() {} }
+  };
+  const adapter = new MapLibreAtlasCityAdapter({ maplibre: maplibregl, pmtilesUrl: 'http://localhost/data/test.pmtiles' });
+  const container = {};
+  const campaign = { budget: 2500, lines: [{ id: 'L1' }], carriedPassengers: 34 };
+  const before = structuredClone(campaign);
+  adapter.initialize(container, { center: [50.06, 19.94], zoom: 12 });
+  adapter.updateTransit({ lines: [], stops: [], vehicles: [] });
+  adapter.updateTransit({ lines: [{ id: 'L1', color: '#f60', type: 'bus', coordinates: [[50.06, 19.94], [50.07, 19.96]] }], stops: [], vehicles: [] });
+  handlers.get('load:')();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(calls.some(call => call[0] === 'protocol' && call[1] === 'pmtiles'));
+  assert.equal(calls.find(call => call[0] === 'construct')[1].style.sources.osm.type, 'vector');
+  assert.equal(handlers.has('load:'), true);
+  assert.equal(sources.get('urbanflow-transit').data.features.length, 1);
+  assert.deepEqual(campaign, before);
+  adapter.dispose();
+  assert.ok(calls.some(call => call[0] === 'remove'));
+});

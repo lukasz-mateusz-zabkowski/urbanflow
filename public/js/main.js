@@ -1,7 +1,7 @@
 import { getCity, loadStops } from './cities.js?v=11';
 import { UrbanFlowGame } from './game.js?v=15';
-import { GameMap } from './map.js?v=19';
-import { UI, confirmAction } from './ui.js?v=22';
+import { GameMap } from './map.js?v=20';
+import { UI, confirmAction } from './ui.js?v=23';
 import { TRANSPORT_TYPES } from './transport.js?v=10';
 import { SIMULATION } from './simulation.js?v=10';
 import { applyAtlasTheme, loadAtlasTheme } from './theme.js?v=11';
@@ -67,6 +67,7 @@ function renderCityScreen(error = null) {
   document.querySelector('.resume-card')?.addEventListener('click', () => {
     cityScreen.classList.add('is-hidden'); gameElement.classList.remove('is-hidden');
     gameMap.setVisible(true); gameMap.invalidate(); ui.render();
+    window.dispatchEvent(new Event('urbanflow:campaign-ready'));
   });
   document.getElementById('exportCampaignSave')?.addEventListener('click', () => {
     try {
@@ -173,6 +174,7 @@ async function startCity(savedState = null, challengeId = null) {
   ui.render(); gameMap.invalidate(); persist();
   if (savedState) ui.event('Wczytano zapis kampanii. Czas nie upływa, gdy karta jest ukryta.');
   timer = setInterval(() => { if (!document.hidden && !document.querySelector('dialog[open]') && !gameElement.classList.contains('is-hidden')) game.tick(); }, SIMULATION.realTickMs);
+  window.dispatchEvent(new Event('urbanflow:campaign-ready'));
 }
 
 document.getElementById('backToCities').addEventListener('click', () => {
@@ -186,3 +188,52 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) persi
 window.addEventListener('pagehide', persist);
 renderCityScreen(initial.error);
 if (initial.state) await startCity(initial.state);
+
+const rendererDevTools = document.getElementById('atlasRendererDevTools');
+const rendererToggle = document.getElementById('atlasRendererToggle');
+const rendererStatus = document.getElementById('atlasRendererStatus');
+if (new URLSearchParams(location.search).get('atlasRenderer') === 'dev') {
+  rendererDevTools.hidden = false;
+  const refreshRendererControls = () => {
+    const active = Boolean(gameMap?.mapLibrePreviewActive);
+    rendererToggle.setAttribute('aria-pressed', String(active));
+    rendererToggle.textContent = active ? 'Podgląd: Atlas Vector' : 'Podgląd: Leaflet';
+    rendererToggle.disabled = !gameMap || gameElement.classList.contains('is-hidden');
+  };
+  window.addEventListener('urbanflow:campaign-ready', refreshRendererControls);
+  rendererToggle.addEventListener('click', async () => {
+    if (!gameMap || rendererToggle.disabled) return;
+    if (gameMap.mapLibrePreviewActive) {
+      gameMap.disableMapLibrePreview();
+      rendererStatus.textContent = 'Leaflet przywrócony; kamera i zaznaczenie linii zachowane.';
+      refreshRendererControls();
+      return;
+    }
+    if (ui?.atlasPreferences?.view === 'planning' || ui?.atlasPreferences?.perspective === 'regional') {
+      rendererStatus.textContent = 'Atlas Vector działa w widoku miasta; najpierw wróć z planowania lub regionu.';
+      return;
+    }
+    rendererToggle.disabled = true;
+    rendererStatus.textContent = 'Ładowanie lokalnego wektorowego podkładu Krakowa…';
+    try {
+      const { MapLibreAtlasCityAdapter } = await import('/vendor/atlas-maplibre.js?v=620');
+      const adapter = new MapLibreAtlasCityAdapter({
+        pmtilesUrl: new URL('/data/atlas-city/krakow-shortbread.pmtiles', location.origin).href,
+        onLineSelect: id => { ui.selectedLineId = id; gameMap.highlightLine(id); ui.renderNetwork(); ui.openPanel(); },
+        onFallback: error => {
+          gameMap.disableMapLibrePreview(); refreshRendererControls();
+          rendererStatus.textContent = `Przywrócono Leaflet: ${error.message}`;
+        }
+      });
+      window.__urbanflowAtlasVector = adapter;
+      const active = gameMap.enableMapLibrePreview(adapter);
+      if (!active) throw new Error('Prototyp jest dostępny wyłącznie dla perspektywy miejskiej.');
+      rendererStatus.textContent = 'Atlas Vector · lokalny OSM/Shortbread · podgląd bez zmian kampanii.';
+      refreshRendererControls();
+    } catch (error) {
+      rendererStatus.textContent = `Nie udało się uruchomić Atlas Vector; Leaflet pozostał aktywny: ${error.message}`;
+      refreshRendererControls();
+    }
+  });
+  refreshRendererControls();
+}

@@ -77,6 +77,7 @@ export class GameMap {
     this.markers = new Map(); this.lines = new Map(); this.vehicles = new Map(); this.orderMarkers = new Map(); this.tramControlMarkers = new Map();
     this.pointViews = new Map(); this.starterLayers = new Set(); this.effectTimers = new Set();
     this.visible = true; this.intersecting = true; this.frameId = null; this.lastFrame = 0; this.perspective = 'city';
+    this.mapLibreAdapter = null; this.mapLibrePreviewActive = false; this.lastMapLibreSnapshotAt = 0;
     this.renderer = new MapRendererFacade(new LeafletRendererAdapter(L), (error, operation) => {
       console.error(`Renderer ${operation} failed:`, error);
     });
@@ -179,6 +180,7 @@ export class GameMap {
   }
   setPerspective(perspective) {
     this.perspective = perspective === 'regional' ? 'regional' : 'city';
+    if (this.perspective === 'regional' && this.mapLibrePreviewActive) this.disableMapLibrePreview();
     if (this.wrapper) this.wrapper.dataset.perspective = this.perspective;
     if (this.perspective === 'regional') this.focusRegional();
     else this.centerCity();
@@ -196,7 +198,74 @@ export class GameMap {
       : [this.city.center, ...satellitePoints.map(point => [point.lat, point.lng])];
     this.renderer.fitBounds(points, { padding, maxZoom: selected ? Math.min(this.city.zoom, 10) : Math.min(this.city.zoom, 9) });
   }
-  setVisible(visible) { this.visible = Boolean(visible); this.syncAnimation(); }
+  setVisible(visible) { this.visible = Boolean(visible); this.syncAnimation(); if (this.visible && this.mapLibrePreviewActive) this.mapLibreAdapter?.resize(); }
+
+  setAtlasWorkspace(workspace) {
+    if (workspace === 'planning' && this.mapLibrePreviewActive) this.disableMapLibrePreview();
+  }
+
+  enableMapLibrePreview(adapter) {
+    if (!adapter || !this.city || this.perspective === 'regional') return false;
+    if (this.mapLibrePreviewActive) this.disableMapLibrePreview();
+    try {
+      const container = document.getElementById('atlasVectorMap');
+      if (!container) throw new Error('Brak kontenera Atlas Vector.');
+      const center = this.renderer.toLatLng({ x: this.element.clientWidth / 2, y: this.element.clientHeight / 2 });
+      this.wrapper?.classList.add('is-vector-preview');
+      container.setAttribute('aria-hidden', 'false');
+      adapter.initialize(container, { center: [center.lng, center.lat], zoom: Math.max(12, Math.min(15, this.renderer.getZoom())) });
+      this.mapLibreAdapter = adapter;
+      this.mapLibrePreviewActive = true;
+      this.renderer.setLayerVisible('osm-world', false);
+      this.syncMapLibrePreview(performance.now(), true);
+      requestAnimationFrame(() => adapter.resize());
+      return true;
+    } catch (error) {
+      adapter.dispose?.(); this.mapLibreAdapter = null; this.mapLibrePreviewActive = false;
+      this.wrapper?.classList.remove('is-vector-preview');
+      document.getElementById('atlasVectorMap')?.setAttribute('aria-hidden', 'true');
+      this.renderer.setLayerVisible('osm-world', true);
+      throw error;
+    }
+  }
+
+  disableMapLibrePreview() {
+    if (!this.mapLibrePreviewActive) return false;
+    const camera = this.mapLibreAdapter?.getCamera?.();
+    this.mapLibreAdapter?.dispose?.(); this.mapLibreAdapter = null; this.mapLibrePreviewActive = false;
+    this.wrapper?.classList.remove('is-vector-preview');
+    const container = document.getElementById('atlasVectorMap'); container?.setAttribute('aria-hidden', 'true');
+    this.renderer.setLayerVisible('osm-world', true);
+    if (camera?.center?.every(Number.isFinite)) this.renderer.setView(camera.center, camera.zoom, { animate: false });
+    this.invalidate();
+    return true;
+  }
+
+  mapLibreTransitSnapshot() {
+    const state = this.currentGameState;
+    if (!state) return { lines: [], stops: [], vehicles: [] };
+    const served = new Set(state.lines.flatMap(line => line.stops || []));
+    const selected = new Set(state.selectedNodes || []);
+    const lines = [...this.lines.values()].filter(record => record.line && !record.line.routingUnavailable)
+      .map(record => ({ id: record.line.id, type: record.line.type, color: record.color, selected: this.selectedLineId === record.line.id,
+        segments: record.display?.roads || [] }));
+    const stops = (this.currentPoints || []).filter(point => point.type === 'stop' && (served.has(point.id) || selected.has(point.id)))
+      .slice(0, 180).map(point => ({ id: point.id, position: [point.lat, point.lng], lineId: state.lines.find(line => line.stops?.includes(point.id))?.id,
+        color: this.lines.get(state.lines.find(line => line.stops?.includes(point.id))?.id)?.color }));
+    const vehicles = [...this.vehicles.values()].slice(0, MAX_VEHICLE_MARKERS).flatMap(vehicle => {
+      const position = vehicle.marker.getLatLng?.();
+      return position && Number.isFinite(position.lat) && Number.isFinite(position.lng)
+        ? [{ id: `${vehicle.record.line.id}:${vehicle.index}`, lineId: vehicle.record.line.id, position: [position.lat, position.lng] }]
+        : [];
+    });
+    return { lines, stops, vehicles };
+  }
+
+  syncMapLibrePreview(now = performance.now(), force = false) {
+    if (!this.mapLibrePreviewActive || !this.mapLibreAdapter || (!force && now - this.lastMapLibreSnapshotAt < 220)) return;
+    this.lastMapLibreSnapshotAt = now;
+    this.mapLibreAdapter.updateTransit(this.mapLibreTransitSnapshot());
+  }
 
   highlightLine(id) {
     if (this.selectedLineId === id) return;
@@ -217,6 +286,7 @@ export class GameMap {
       const selected = Boolean(id && vehicle.record?.line?.id === id);
       vehicle.marker.getElement()?.querySelector('.map-vehicle')?.classList.toggle('selected-line-vehicle', selected);
     });
+    this.syncMapLibrePreview(performance.now(), true);
   }
 
   render(points, gameState) {
@@ -233,7 +303,7 @@ export class GameMap {
     this.renderPoints(points, gameState); this.renderLines(gameState, clock.minuteOfDay); this.renderTramInfrastructure(gameState.tramInfrastructure);
     this.renderAnalytics(points, gameState, clock.minuteOfDay);
     this.renderEvents(gameState); this.renderPreview(gameState);
-    this.drawVehicles(performance.now()); this.syncAnimation();
+    this.drawVehicles(performance.now()); this.syncMapLibrePreview(performance.now()); this.syncAnimation();
   }
 
   renderPoints(points, gameState) {
@@ -766,6 +836,7 @@ export class GameMap {
     const frame = now => {
       this.frameId = null; if (!this.shouldAnimate()) return;
       if (now - this.lastFrame >= FRAME_MS) { this.drawVehicles(now); this.lastFrame = now; }
+      this.syncMapLibrePreview(now);
       this.frameId = requestAnimationFrame(frame);
     };
     this.frameId = requestAnimationFrame(frame);
@@ -785,7 +856,7 @@ export class GameMap {
 
   invalidate() {
     clearTimeout(this.invalidateTimer);
-    this.invalidateTimer = setTimeout(() => { if (!this.destroyed) { this.renderer.invalidateSize(); this.syncAnimation(); } }, 50);
+    this.invalidateTimer = setTimeout(() => { if (!this.destroyed) { this.renderer.invalidateSize(); this.mapLibreAdapter?.resize(); this.syncAnimation(); } }, 50);
   }
 
   destroy() {
@@ -798,7 +869,7 @@ export class GameMap {
     document.removeEventListener('pointerup', this.documentDragEnd);
     document.removeEventListener('visibilitychange', this.onVisibilityChange); clearTimeout(this.invalidateTimer); this.resizeObserver?.disconnect();
     this.effectTimers.forEach(timer => clearTimeout(timer)); this.effectTimers.clear();
-    this.lines.forEach(record => record.segmentHandles?.forEach(handle => handle.remove())); this.renderer.dispose();
+    this.lines.forEach(record => record.segmentHandles?.forEach(handle => handle.remove())); this.disableMapLibrePreview(); this.mapLibreAdapter?.dispose?.(); this.mapLibreAdapter = null; this.renderer.dispose();
     this.markers.clear(); this.pointViews.clear(); this.orderMarkers.clear();
     this.lines.clear(); this.vehicles.clear(); this.starterLayers.clear(); this.state = null;
   }

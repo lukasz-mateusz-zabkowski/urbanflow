@@ -1,0 +1,265 @@
+import * as maplibregl from 'maplibre-gl';
+import { Protocol } from 'pmtiles';
+
+export { Protocol };
+
+const DEFAULT_CENTER = [19.9372, 50.0614];
+const EMPTY_COLLECTION = Object.freeze({ type: 'FeatureCollection', features: [] });
+const protocolsByMapLibre = new WeakMap();
+
+const landColors = [
+  'match', ['get', 'kind'],
+  'forest', '#b8d6b0', 'grass', '#cde0b9', 'meadow', '#d7e6c4', 'orchard', '#c6dba9',
+  'park', '#c2dfbb', 'garden', '#c7e1bf', 'industrial', '#e3dfd3', 'commercial', '#ece2c8',
+  'retail', '#ede3cf', 'residential', '#eee9dc', '#eee9dc'
+];
+
+function ensurePMTilesProtocol(maplibre) {
+  if (protocolsByMapLibre.has(maplibre)) return protocolsByMapLibre.get(maplibre);
+  const protocol = new Protocol();
+  maplibre.addProtocol('pmtiles', protocol.tile);
+  protocolsByMapLibre.set(maplibre, protocol);
+  return protocol;
+}
+
+/** Build an illustrative Atlas style over genuine Shortbread vector tile layers. */
+export function buildAtlasCityStyle(pmtilesUrl) {
+  if (typeof pmtilesUrl !== 'string' || !/^https?:\/\//.test(pmtilesUrl)) {
+    throw new TypeError('Atlas City requires a local PMTiles URL.');
+  }
+  const osmLayer = layer => layer;
+  return {
+    version: 8,
+    name: 'UrbanFlow Atlas City - Shortbread 1.0',
+    metadata: {
+      'urbanflow:data-version': 'bbbike-cracow-2026-11-29',
+      'urbanflow:building-height': 'illustrative, not surveyed'
+    },
+    sources: {
+      osm: {
+        type: 'vector',
+        url: `pmtiles://${pmtilesUrl}`,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> - <a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a> - <a href="https://download.bbbike.org/osm/bbbike/Cracow/">BBBike extract</a>',
+        bounds: [19.756, 49.963, 20.156, 50.136],
+        minzoom: 0,
+        maxzoom: 14
+      }
+    },
+    layers: [
+      { id: 'atlas-background', type: 'background', paint: { 'background-color': '#f2efe2' } },
+      osmLayer({ id: 'osm-land', type: 'fill', source: 'osm', 'source-layer': 'land', paint: { 'fill-color': landColors, 'fill-opacity': 0.96 } }),
+      osmLayer({ id: 'osm-water', type: 'fill', source: 'osm', 'source-layer': 'water_polygons', paint: { 'fill-color': '#98d2dc', 'fill-outline-color': '#78bdc9' } }),
+      osmLayer({ id: 'osm-water-lines', type: 'line', source: 'osm', 'source-layer': 'water_lines', paint: { 'line-color': '#82c7d3', 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 1.2, 15, 4] } }),
+      osmLayer({ id: 'osm-sites', type: 'fill', source: 'osm', 'source-layer': 'sites', paint: { 'fill-color': '#cfe2c1', 'fill-opacity': 0.62, 'fill-outline-color': '#b6d2a9' } }),
+      osmLayer({ id: 'osm-streets-casing', type: 'line', source: 'osm', 'source-layer': 'streets', filter: ['!=', ['get', 'rail'], true], paint: { 'line-color': '#d9d1bf', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.2, 12, 1.6, 16, 5.2], 'line-opacity': 0.82 } }),
+      osmLayer({ id: 'osm-streets', type: 'line', source: 'osm', 'source-layer': 'streets', filter: ['!=', ['get', 'rail'], true], paint: { 'line-color': ['match', ['get', 'kind'], 'motorway', '#e6c8a5', 'trunk', '#e8d1b3', 'primary', '#f4e9ca', 'secondary', '#fff9e8', '#fffdf5'], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.1, 12, 1, 16, 3.8], 'line-opacity': 0.98 } }),
+      osmLayer({ id: 'osm-rail', type: 'line', source: 'osm', 'source-layer': 'streets', filter: ['==', ['get', 'rail'], true], paint: { 'line-color': '#9b8e84', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.45, 15, 1.8], 'line-dasharray': [2, 1] } }),
+      osmLayer({ id: 'osm-buildings', type: 'fill-extrusion', source: 'osm', 'source-layer': 'buildings', minzoom: 14, filter: ['==', ['get', 'dummy'], 1], metadata: { 'urbanflow:height-is-illustrative': true }, paint: { 'fill-extrusion-color': '#dfcdb8', 'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14, 1.3, 17, 4], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': 0.92 } }),
+      osmLayer({ id: 'osm-heritage-demo', type: 'circle', source: 'osm', 'source-layer': 'pois', filter: ['in', ['get', 'historic'], ['literal', ['castle', 'monument', 'ruins', 'archaeological_site']]], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 1.8, 16, 4], 'circle-color': '#b77841', 'circle-stroke-color': '#fff8e9', 'circle-stroke-width': 1.2, 'circle-opacity': 0.92 } }),
+      osmLayer({ id: 'osm-place-points', type: 'circle', source: 'osm', 'source-layer': 'place_labels', minzoom: 6, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 1.4, 12, 3], 'circle-color': '#526f63', 'circle-stroke-color': '#f8f5e8', 'circle-stroke-width': 1 } }),
+      osmLayer({ id: 'osm-transport-stops', type: 'circle', source: 'osm', 'source-layer': 'public_transport', minzoom: 12, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 1.5, 16, 3], 'circle-color': '#367b70', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1 } })
+    ]
+  };
+}
+
+function pointFeature(kind, item, position) {
+  if (!Array.isArray(position) || position.length < 2 || !position.every(Number.isFinite)) return null;
+  return {
+    type: 'Feature',
+    id: `${kind}:${String(item.id)}`,
+    properties: {
+      featureType: kind,
+      id: String(item.id),
+      lineId: String(item.lineId || ''),
+      color: /^#[\da-f]{3,8}$/i.test(item.color || '') ? item.color : '#448575'
+    },
+    geometry: { type: 'Point', coordinates: [position[1], position[0]] }
+  };
+}
+
+function normalizeLineParts(line) {
+  const parts = Array.isArray(line.segments) ? line.segments
+    : Array.isArray(line.coordinates) && Array.isArray(line.coordinates[0]?.[0]) ? line.coordinates
+      : [line.coordinates];
+  return parts.map(part => (part || [])
+    .filter(point => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]))
+    .map(([lat, lng]) => [lng, lat]))
+    .filter(part => part.length >= 2);
+}
+
+/** Convert live game's [lat,lng] observations to GeoJSON [lng,lat] without mutation. */
+export function buildTransitFeatureCollection(snapshot = {}) {
+  const features = [];
+  for (const line of snapshot.lines || []) {
+    if (!line || line.routingUnavailable) continue;
+    const coordinates = normalizeLineParts(line);
+    if (!coordinates.length) continue;
+    features.push({
+      type: 'Feature',
+      id: `line:${String(line.id)}`,
+      properties: {
+        featureType: 'line', id: String(line.id),
+        color: /^#[\da-f]{3,8}$/i.test(line.color || '') ? line.color : '#448575',
+        selected: Boolean(line.selected), transportType: String(line.type || '')
+      },
+      geometry: coordinates.length === 1
+        ? { type: 'LineString', coordinates: coordinates[0] }
+        : { type: 'MultiLineString', coordinates }
+    });
+  }
+  for (const stop of snapshot.stops || []) {
+    const feature = pointFeature('stop', stop, stop.position);
+    if (feature) features.push(feature);
+  }
+  for (const vehicle of snapshot.vehicles || []) {
+    const feature = pointFeature('vehicle', vehicle, vehicle.position);
+    if (feature) features.push(feature);
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+export class MapLibreAtlasCityAdapter {
+  constructor({ maplibre = maplibregl, pmtilesUrl, onLineSelect = null, onFallback = null } = {}) {
+    if (!pmtilesUrl) throw new TypeError('A PMTiles URL is required.');
+    this.maplibre = maplibre;
+    this.pmtilesUrl = pmtilesUrl;
+    this.onLineSelect = onLineSelect;
+    this.onFallback = onFallback;
+    this.map = null;
+    this.loaded = false;
+    this.disposed = false;
+    this.pendingTransit = EMPTY_COLLECTION;
+    this.markers = new Map();
+    this.lastError = null;
+    this.lastHeritageQueryAt = 0;
+  }
+
+  initialize(container, { center = DEFAULT_CENTER, zoom = 14.25 } = {}) {
+    if (this.map && !this.disposed) return this.map;
+    this.disposed = false;
+    this.loaded = false;
+    ensurePMTilesProtocol(this.maplibre);
+    if (typeof document !== 'undefined' && !document.getElementById('atlas-maplibre-css')) {
+      const stylesheet = document.createElement('link');
+      stylesheet.id = 'atlas-maplibre-css';
+      stylesheet.rel = 'stylesheet';
+      stylesheet.href = `/vendor/maplibre-gl.css?v=${encodeURIComponent(this.maplibre.getVersion())}`;
+      document.head.append(stylesheet);
+    }
+    try {
+      this.fullStyle = buildAtlasCityStyle(this.pmtilesUrl);
+      this.map = new this.maplibre.Map({
+        container, style: this.fullStyle, center, zoom,
+        minZoom: 8, maxZoom: 18, attributionControl: true,
+        cooperativeGestures: true, maxTileCacheSize: 96, antialias: false
+      });
+      this.map.addControl(new this.maplibre.NavigationControl({ showCompass: false }), 'bottom-right');
+      this.map.on('load', () => this.onLoad());
+      this.map.on('error', event => {
+        const error = event?.error;
+        if (!error) return;
+        this.lastMapEvent = event;
+        this.lastError = error;
+        if (this.loaded && !this.disposed) this.onFallback?.(error);
+      });
+      const canvas = this.map.getCanvas?.();
+      if (canvas) {
+        this.contextLost = event => {
+          event.preventDefault?.();
+          this.onFallback?.(new Error('WebGL context lost; restored Leaflet map.'));
+        };
+        canvas.addEventListener('webglcontextlost', this.contextLost);
+      }
+      return this.map;
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+  }
+
+  onLoad() {
+    if (!this.map || this.disposed || this.loaded) return;
+    const map = this.map;
+    this.loaded = true;
+    map.addSource('urbanflow-transit', { type: 'geojson', data: this.pendingTransit });
+    map.addLayer({ id: 'urbanflow-transit-casing', type: 'line', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'line'], paint: { 'line-color': '#fffdf6', 'line-width': ['case', ['boolean', ['get', 'selected'], false], 10, 7], 'line-opacity': 0.96 } });
+    map.addLayer({ id: 'urbanflow-transit-routes', type: 'line', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'line'], paint: { 'line-color': ['get', 'color'], 'line-width': ['case', ['boolean', ['get', 'selected'], false], 6.8, 4.2], 'line-opacity': 0.98 } });
+    map.addLayer({ id: 'urbanflow-transit-stops', type: 'circle', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'stop'], paint: { 'circle-radius': 5, 'circle-color': '#fffdf6', 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 2.5 } });
+    map.addLayer({ id: 'urbanflow-transit-vehicles', type: 'circle', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'vehicle'], paint: { 'circle-radius': 6, 'circle-color': '#f0bd47', 'circle-stroke-color': '#fffdf4', 'circle-stroke-width': 2 } });
+    map.on('click', 'urbanflow-transit-routes', event => {
+      const lineId = event?.features?.[0]?.properties?.id;
+      if (lineId) this.onLineSelect?.(lineId);
+    });
+    map.on('idle', () => this.refreshOsmLabels());
+    map.getSource('urbanflow-transit')?.setData(this.pendingTransit);
+  }
+
+  updateTransit(snapshot) {
+    this.pendingTransit = buildTransitFeatureCollection(snapshot);
+    const source = this.loaded ? this.map?.getSource('urbanflow-transit') : null;
+    source?.setData(this.pendingTransit);
+    return this.pendingTransit.features.length;
+  }
+
+  refreshOsmLabels() {
+    if (!this.map || !this.loaded || this.disposed || Date.now() - this.lastHeritageQueryAt < 650) return;
+    this.lastHeritageQueryAt = Date.now();
+    const candidates = [];
+    for (const [sourceLayer, predicate, className, limit] of [
+      ['place_labels', feature => Boolean(feature.properties?.name), 'atlas-osm-place-label', 12],
+      ['pois', feature => ['castle', 'monument', 'ruins', 'archaeological_site'].includes(feature.properties?.historic) && Boolean(feature.properties?.name), 'atlas-osm-heritage-label', 12]
+    ]) {
+      try {
+        for (const feature of this.map.querySourceFeatures('osm').filter(item => item.sourceLayer === sourceLayer)) {
+          if (!predicate(feature) || feature.geometry?.type !== 'Point') continue;
+          const name = String(feature.properties.name).trim();
+          const [lng, lat] = feature.geometry.coordinates || [];
+          if (!name || !Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+          const key = `${className}:${name}:${lng.toFixed(5)}:${lat.toFixed(5)}`;
+          if (candidates.some(item => item.key === key)) continue;
+          candidates.push({ key, name, lng, lat, className, historic: feature.properties.historic || '' });
+          if (candidates.filter(item => item.className === className).length >= limit) break;
+        }
+      } catch (error) {
+        this.lastError = error;
+      }
+    }
+    const wanted = new Set(candidates.map(item => item.key));
+    for (const [key, marker] of this.markers) {
+      if (!wanted.has(key)) { marker.remove(); this.markers.delete(key); }
+    }
+    for (const item of candidates) {
+      if (this.markers.has(item.key)) continue;
+      const element = document.createElement('span');
+      element.className = item.className;
+      element.textContent = item.name;
+      element.setAttribute('aria-label', `${item.name}${item.historic ? ` - OSM historic feature (${item.historic})` : ''}`);
+      if (item.historic) element.dataset.osmHistoric = item.historic;
+      const marker = new this.maplibre.Marker({ element, anchor: 'bottom', offset: [0, -4] })
+        .setLngLat([item.lng, item.lat]).addTo(this.map);
+      this.markers.set(item.key, marker);
+    }
+  }
+
+  getCamera() {
+    if (!this.map) return null;
+    const center = this.map.getCenter();
+    return { center: [center.lat, center.lng], zoom: this.map.getZoom() };
+  }
+
+  resize() { this.map?.resize(); }
+  fitBounds(bounds, options) { this.map?.fitBounds(bounds, options); }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.loaded = false;
+    for (const marker of this.markers.values()) marker.remove();
+    this.markers.clear();
+    const map = this.map;
+    this.map = null;
+    if (map && this.contextLost) map.getCanvas?.()?.removeEventListener('webglcontextlost', this.contextLost);
+    map?.remove();
+    this.contextLost = null;
+  }
+}

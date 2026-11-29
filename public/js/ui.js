@@ -976,6 +976,7 @@ export class UI {
 
   setAtlasView(view, { updateLayer = true } = {}) {
     const selected = ATLAS_VIEWS.find(item => item.id === view) || ATLAS_VIEWS[0];
+    this.map.setAtlasWorkspace?.(selected.id);
     this.atlasPreferences = saveAtlasPreferences({ ...this.atlasPreferences, view: selected.id }, this.panelStorage);
     const changedLayer = updateLayer && this.game.state.analyticsMode !== selected.analyticsMode;
     if (changedLayer) this.checkResult(this.game.setAnalyticsMode(selected.analyticsMode));

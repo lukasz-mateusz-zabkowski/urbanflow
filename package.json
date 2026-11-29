@@ -15,6 +15,7 @@
     "benchmark:finance": "node --expose-gc scripts/benchmark-finance.mjs",
     "benchmark:living-city": "node scripts/benchmark-living-city.mjs",
     "verify:osm:live": "node scripts/verify-live-osm.mjs",
+    "build:maplibre": "node scripts/build-maplibre-atlas.mjs",
     "routing:build": "node scripts/build-routing-graph.mjs",
     "benchmark:investments": "node --expose-gc scripts/benchmark-investments.mjs",
     "audit:all": "npm audit --audit-level=moderate",
@@ -25,9 +26,12 @@
   },
   "dependencies": {
     "express": "^5.1.0",
-    "leaflet": "^1.9.4"
+    "leaflet": "^1.9.4",
+    "maplibre-gl": "6.20.0",
+    "pmtiles": "4.5.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1"
+    "@playwright/test": "^1.65.1",
+    "esbuild": "0.27.0"
   }
 }
