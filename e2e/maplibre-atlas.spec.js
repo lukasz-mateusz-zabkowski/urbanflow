@@ -144,6 +144,28 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
     expect(marker.display).not.toBe('none');
   }
   await expect(page.locator('.atlas-vector-vehicle').first()).toBeVisible();
+  const performanceEvidence = await page.evaluate(async () => {
+    const startedAt = performance.now();
+    const intervals = [];
+    let previousFrame = 0;
+    await new Promise(resolve => {
+      const sample = now => {
+        if (previousFrame) intervals.push(now - previousFrame);
+        previousFrame = now;
+        if (now - startedAt < 1200) requestAnimationFrame(sample);
+        else resolve();
+      };
+      requestAnimationFrame(sample);
+    });
+    const sorted = [...intervals].sort((a, b) => a - b);
+    return {
+      sampleWindowMs: Math.round(performance.now() - startedAt),
+      renderedFrames: intervals.length,
+      frameIntervalMedianMs: sorted.length ? Number(sorted[Math.floor(sorted.length * 0.5)].toFixed(2)) : null,
+      frameIntervalP95Ms: sorted.length ? Number(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))].toFixed(2)) : null,
+      browserHeapUsedMb: performance.memory ? Number((performance.memory.usedJSHeapSize / 1048576).toFixed(1)) : null
+    };
+  });
   if (!(await page.locator('#trafficStatus').innerText()).includes('Pauza')) await page.locator('#pauseButton').click();
   await page.evaluate(() => {
     const adapter = window.__urbanflowAtlasVector;
@@ -169,6 +191,7 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
     routeCoordinateCount: realFeature.feature.geometry.coordinates.length,
     geometryMatchesSavedCampaign: true,
     elapsedMinutes: liveEvidence.elapsedMinutes,
+    performance: performanceEvidence,
     liveVehicleIds: liveEvidence.vehicleFeatures.map(feature => feature.id),
     markerCoordinatesMatchTransitFeatures: true,
     vehicleMarkerDisplay: visibleVehicleMarker
