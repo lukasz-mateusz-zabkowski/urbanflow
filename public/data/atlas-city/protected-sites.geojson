@@ -1,0 +1,42 @@
+{
+  "type": "FeatureCollection",
+  "name": "UrbanFlow historic reference anchors",
+  "metadata": {
+    "source": "Local BBBike Cracow Shortbread vector extract; OSM-derived representative points",
+    "dataVersion": "bbbike-cracow-2026-11-29",
+    "purpose": "Art-direction and future planning reference only",
+    "legalBoundaryClaim": false,
+    "sourceOsmModified": false,
+    "attribution": "© OpenStreetMap contributors, ODbL 1.0"
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "id": "wawel-castle-anchor",
+      "properties": {
+        "label": "Wawel · punkt historyczny OSM",
+        "reference": "Zamek Wawel",
+        "sourceLayer": "pois",
+        "sourceTag": "historic=castle",
+        "role": "protected-historic-reference",
+        "boundary": false,
+        "note": "Marker kotwiczący ilustrację; nie jest granicą ochrony prawnej ani obrysem zamku."
+      },
+      "geometry": { "type": "Point", "coordinates": [19.93470311164856, 50.0537944561995] }
+    },
+    {
+      "type": "Feature",
+      "id": "old-town-quarter-anchor",
+      "properties": {
+        "label": "Stare Miasto · etykieta kwartału OSM",
+        "reference": "Stare Miasto",
+        "sourceLayer": "place_labels",
+        "sourceTag": "kind=quarter",
+        "role": "protected-historic-reference",
+        "boundary": false,
+        "note": "Punkt etykiety obszaru; nie jest granicą dzielnicy ani strefą prawną."
+      },
+      "geometry": { "type": "Point", "coordinates": [19.93567407131195, 50.061412690890194] }
+    }
+  ]
+}

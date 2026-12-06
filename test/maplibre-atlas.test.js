@@ -6,6 +6,8 @@ import { PMTiles } from 'pmtiles';
 import { GameMap } from '../public/js/map.js';
 import {
   MapLibreAtlasCityAdapter,
+  atlasBuildingIllustrativeHeight,
+  atlasBuildingPaletteIndex,
   buildAtlasCityStyle,
   buildTransitFeatureCollection
 } from '../public/js/maplibre-atlas-adapter.js';
@@ -22,17 +24,33 @@ test('versioned local Krakow PMTiles payload matches its manifest checksum and l
   assert.ok(manifest.license.includes('ODbL'));
 });
 
-test('Atlas City style uses local Shortbread vector layers and labels illustrative building heights', () => {
+test('Atlas City style uses local OSM geometry, differentiated illustrative building forms, and source-independent heritage references', async () => {
   const style = buildAtlasCityStyle('http://127.0.0.1:3106/data/atlas-city/krakow-shortbread.pmtiles');
   assert.equal(style.sources.osm.type, 'vector');
   assert.equal(style.sources.osm.url, 'pmtiles://http://127.0.0.1:3106/data/atlas-city/krakow-shortbread.pmtiles');
   assert.equal(style.metadata['urbanflow:data-version'], 'bbbike-cracow-2026-11-29');
   assert.ok(style.layers.some(layer => layer.id === 'osm-water' && layer['source-layer'] === 'water_polygons'));
   assert.ok(style.layers.some(layer => layer.id === 'osm-streets' && layer['source-layer'] === 'streets'));
-  const buildings = style.layers.find(layer => layer.id === 'osm-buildings');
+  assert.equal(style.sources['urbanflow-buildings'].type, 'geojson');
+  const buildings = style.layers.find(layer => layer.id === 'atlas-buildings-volume');
   assert.equal(buildings.type, 'fill-extrusion');
-  assert.equal(buildings.paint['fill-extrusion-height'][0], 'interpolate');
+  assert.deepEqual(buildings.paint['fill-extrusion-height'], ['get', 'atlasIllustrativeHeight']);
   assert.equal(buildings.metadata['urbanflow:height-is-illustrative'], true);
+  assert.equal(buildings.metadata['urbanflow:palette-is-decorative'], true);
+  assert.ok(style.layers.some(layer => layer.id === 'atlas-buildings-shadow'));
+  assert.ok(style.layers.some(layer => layer.id === 'atlas-buildings-contours'));
+  const a = { type: 'Polygon', coordinates: [[[19.9, 50.0], [19.9001, 50.0], [19.9001, 50.0001], [19.9, 50.0]]] };
+  const b = { type: 'Polygon', coordinates: [[[19.91, 50.0], [19.9101, 50.0], [19.9101, 50.0001], [19.91, 50.0]]] };
+  assert.equal(atlasBuildingPaletteIndex(a), atlasBuildingPaletteIndex(structuredClone(a)), 'geometry styling is deterministic');
+  assert.equal(atlasBuildingIllustrativeHeight(a), atlasBuildingIllustrativeHeight(structuredClone(a)), 'illustrative heights are deterministic');
+  assert.ok(atlasBuildingIllustrativeHeight(a) >= 5 && atlasBuildingIllustrativeHeight(a) < 16);
+  assert.notEqual(atlasBuildingPaletteIndex(a), atlasBuildingPaletteIndex(b), 'distinct actual footprints may use different decorative palette variants');
+
+  const protectedSites = JSON.parse(await readFile(new URL('../public/data/atlas-city/protected-sites.geojson', import.meta.url), 'utf8'));
+  assert.equal(protectedSites.metadata.sourceOsmModified, false);
+  assert.equal(protectedSites.metadata.legalBoundaryClaim, false);
+  assert.deepEqual(protectedSites.features.map(feature => feature.properties.reference), ['Zamek Wawel', 'Stare Miasto']);
+  assert.ok(protectedSites.features.every(feature => feature.geometry.type === 'Point' && feature.properties.boundary === false));
 });
 
 test('PMTiles header identifies the committed payload as a valid local vector tile archive', async () => {
@@ -59,13 +77,15 @@ test('transit overlay snapshots preserve route order, map coordinates, and sourc
   const snapshot = {
     lines: [{ id: 'L1', color: '#ff6600', type: 'bus', coordinates: [[50.06, 19.94], [50.07, 19.96]] }],
     stops: [{ id: 'S1', lineId: 'L1', position: [50.06, 19.94] }],
-    vehicles: [{ id: 'V1', lineId: 'L1', position: [50.065, 19.95] }]
+    vehicles: [{ id: 'V1', lineId: 'L1', transportType: 'tram', heading: 42, position: [50.065, 19.95] }]
   };
   const before = structuredClone(snapshot);
   const collection = buildTransitFeatureCollection(snapshot);
   assert.equal(collection.features.length, 3);
   assert.deepEqual(collection.features[0].geometry.coordinates, [[19.94, 50.06], [19.96, 50.07]]);
   assert.deepEqual(collection.features[1].geometry.coordinates, [19.94, 50.06]);
+  assert.equal(collection.features[2].properties.transportType, 'tram');
+  assert.equal(collection.features[2].properties.heading, 42);
   assert.deepEqual(snapshot, before);
 });
 

@@ -5,7 +5,24 @@ export { Protocol };
 
 const DEFAULT_CENTER = [19.9372, 50.0614];
 const EMPTY_COLLECTION = Object.freeze({ type: 'FeatureCollection', features: [] });
+const BUILDING_PALETTE = ['#e7d2bd', '#ead8c3', '#dfc9b5', '#eee0cb', '#e3d4c2', '#e9d8bd'];
 const protocolsByMapLibre = new WeakMap();
+
+function atlasBuildingGeometryHash(geometry) {
+  const coordinates = geometry?.coordinates;
+  if (!coordinates) return 0;
+  let hash = 2166136261;
+  const visit = value => {
+    if (Array.isArray(value)) { for (const item of value) visit(item); return; }
+    const number = Math.round(Number(value) * 1e5);
+    for (const byte of [number & 255, (number >>> 8) & 255, (number >>> 16) & 255, (number >>> 24) & 255]) hash = Math.imul(hash ^ byte, 16777619);
+  };
+  visit(coordinates);
+  return hash >>> 0;
+}
+
+export const atlasBuildingPaletteIndex = geometry => atlasBuildingGeometryHash(geometry) % BUILDING_PALETTE.length;
+export const atlasBuildingIllustrativeHeight = geometry => 5 + (atlasBuildingGeometryHash(geometry) % 1100) / 100;
 
 const landColors = [
   'match', ['get', 'kind'],
@@ -43,7 +60,8 @@ export function buildAtlasCityStyle(pmtilesUrl) {
         bounds: [19.756, 49.963, 20.156, 50.136],
         minzoom: 0,
         maxzoom: 14
-      }
+      },
+      'urbanflow-buildings': { type: 'geojson', data: EMPTY_COLLECTION }
     },
     layers: [
       { id: 'atlas-background', type: 'background', paint: { 'background-color': '#f2efe2' } },
@@ -54,8 +72,11 @@ export function buildAtlasCityStyle(pmtilesUrl) {
       osmLayer({ id: 'osm-streets-casing', type: 'line', source: 'osm', 'source-layer': 'streets', filter: ['!=', ['get', 'rail'], true], paint: { 'line-color': '#d9d1bf', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.2, 12, 1.6, 16, 5.2], 'line-opacity': 0.82 } }),
       osmLayer({ id: 'osm-streets', type: 'line', source: 'osm', 'source-layer': 'streets', filter: ['!=', ['get', 'rail'], true], paint: { 'line-color': ['match', ['get', 'kind'], 'motorway', '#e6c8a5', 'trunk', '#e8d1b3', 'primary', '#f4e9ca', 'secondary', '#fff9e8', '#fffdf5'], 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.1, 12, 1, 16, 3.8], 'line-opacity': 0.98 } }),
       osmLayer({ id: 'osm-rail', type: 'line', source: 'osm', 'source-layer': 'streets', filter: ['==', ['get', 'rail'], true], paint: { 'line-color': '#9b8e84', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.45, 15, 1.8], 'line-dasharray': [2, 1] } }),
-      osmLayer({ id: 'osm-buildings', type: 'fill-extrusion', source: 'osm', 'source-layer': 'buildings', minzoom: 14, filter: ['==', ['get', 'dummy'], 1], metadata: { 'urbanflow:height-is-illustrative': true }, paint: { 'fill-extrusion-color': '#dfcdb8', 'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14, 1.3, 17, 4], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': 0.92 } }),
-      osmLayer({ id: 'osm-heritage-demo', type: 'circle', source: 'osm', 'source-layer': 'pois', filter: ['in', ['get', 'historic'], ['literal', ['castle', 'monument', 'ruins', 'archaeological_site']]], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 1.8, 16, 4], 'circle-color': '#b77841', 'circle-stroke-color': '#fff8e9', 'circle-stroke-width': 1.2, 'circle-opacity': 0.92 } }),
+      { id: 'atlas-buildings-shadow', type: 'fill', source: 'urbanflow-buildings', minzoom: 14, paint: { 'fill-color': '#87725f', 'fill-translate': [1.4, 2.1], 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0.12, 16, 0.2] } },
+      { id: 'atlas-buildings-ground', type: 'fill', source: 'urbanflow-buildings', minzoom: 14, paint: { 'fill-color': ['match', ['get', 'atlasPalette'], 0, BUILDING_PALETTE[0], 1, BUILDING_PALETTE[1], 2, BUILDING_PALETTE[2], 3, BUILDING_PALETTE[3], 4, BUILDING_PALETTE[4], BUILDING_PALETTE[5]], 'fill-outline-color': '#bca58b', 'fill-opacity': 0.97 } },
+      { id: 'atlas-buildings-volume', type: 'fill-extrusion', source: 'urbanflow-buildings', minzoom: 14.5, metadata: { 'urbanflow:height-is-illustrative': true, 'urbanflow:palette-is-decorative': true }, paint: { 'fill-extrusion-color': ['match', ['get', 'atlasPalette'], 0, BUILDING_PALETTE[0], 1, BUILDING_PALETTE[1], 2, BUILDING_PALETTE[2], 3, BUILDING_PALETTE[3], 4, BUILDING_PALETTE[4], BUILDING_PALETTE[5]], 'fill-extrusion-height': ['get', 'atlasIllustrativeHeight'], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': 0.98, 'fill-extrusion-vertical-gradient': true } },
+      { id: 'atlas-buildings-contours', type: 'line', source: 'urbanflow-buildings', minzoom: 15.5, paint: { 'line-color': '#a58d75', 'line-width': ['interpolate', ['linear'], ['zoom'], 15.5, 0.25, 17, 0.65], 'line-opacity': 0.84 } },
+      { id: 'osm-heritage-markers', type: 'circle', source: 'osm', 'source-layer': 'pois', filter: ['in', ['get', 'historic'], ['literal', ['castle', 'monument', 'ruins', 'archaeological_site']]], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 2.6, 16, 5], 'circle-color': '#b87545', 'circle-stroke-color': '#fff8e9', 'circle-stroke-width': 1.6, 'circle-opacity': 0.96 } },
       osmLayer({ id: 'osm-place-points', type: 'circle', source: 'osm', 'source-layer': 'place_labels', minzoom: 6, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 1.4, 12, 3], 'circle-color': '#526f63', 'circle-stroke-color': '#f8f5e8', 'circle-stroke-width': 1 } }),
       osmLayer({ id: 'osm-transport-stops', type: 'circle', source: 'osm', 'source-layer': 'public_transport', minzoom: 12, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 1.5, 16, 3], 'circle-color': '#367b70', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1 } })
     ]
@@ -71,7 +92,11 @@ function pointFeature(kind, item, position) {
       featureType: kind,
       id: String(item.id),
       lineId: String(item.lineId || ''),
-      color: /^#[\da-f]{3,8}$/i.test(item.color || '') ? item.color : '#448575'
+      color: /^#[\da-f]{3,8}$/i.test(item.color || '') ? item.color : '#448575',
+      ...(kind === 'vehicle' ? {
+        transportType: item.transportType === 'tram' ? 'tram' : 'bus',
+        heading: Number.isFinite(item.heading) ? item.heading : 0
+      } : {})
     },
     geometry: { type: 'Point', coordinates: [position[1], position[0]] }
   };
@@ -130,6 +155,8 @@ export class MapLibreAtlasCityAdapter {
     this.disposed = false;
     this.pendingTransit = EMPTY_COLLECTION;
     this.markers = new Map();
+    this.vehicleMarkers = new Map();
+    this.protectedMarkers = new Map();
     this.lastError = null;
     this.lastHeritageQueryAt = 0;
   }
@@ -149,7 +176,7 @@ export class MapLibreAtlasCityAdapter {
     try {
       this.fullStyle = buildAtlasCityStyle(this.pmtilesUrl);
       this.map = new this.maplibre.Map({
-        container, style: this.fullStyle, center, zoom,
+        container, style: this.fullStyle, center, zoom, pitch: 42, bearing: -8,
         minZoom: 8, maxZoom: 18, attributionControl: true,
         cooperativeGestures: true, maxTileCacheSize: 96, antialias: false
       });
@@ -182,15 +209,15 @@ export class MapLibreAtlasCityAdapter {
     const map = this.map;
     this.loaded = true;
     map.addSource('urbanflow-transit', { type: 'geojson', data: this.pendingTransit });
+    this.refreshProtectedSites();
     map.addLayer({ id: 'urbanflow-transit-casing', type: 'line', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'line'], paint: { 'line-color': '#fffdf6', 'line-width': ['case', ['boolean', ['get', 'selected'], false], 10, 7], 'line-opacity': 0.96 } });
     map.addLayer({ id: 'urbanflow-transit-routes', type: 'line', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'line'], paint: { 'line-color': ['get', 'color'], 'line-width': ['case', ['boolean', ['get', 'selected'], false], 6.8, 4.2], 'line-opacity': 0.98 } });
     map.addLayer({ id: 'urbanflow-transit-stops', type: 'circle', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'stop'], paint: { 'circle-radius': 5, 'circle-color': '#fffdf6', 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 2.5 } });
-    map.addLayer({ id: 'urbanflow-transit-vehicles', type: 'circle', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'vehicle'], paint: { 'circle-radius': 6, 'circle-color': '#f0bd47', 'circle-stroke-color': '#fffdf4', 'circle-stroke-width': 2 } });
     map.on('click', 'urbanflow-transit-routes', event => {
       const lineId = event?.features?.[0]?.properties?.id;
       if (lineId) this.onLineSelect?.(lineId);
     });
-    map.on('idle', () => this.refreshOsmLabels());
+    map.on('idle', () => { this.refreshOsmLabels(); this.refreshAtlasBuildings(); });
     map.getSource('urbanflow-transit')?.setData(this.pendingTransit);
   }
 
@@ -198,7 +225,98 @@ export class MapLibreAtlasCityAdapter {
     this.pendingTransit = buildTransitFeatureCollection(snapshot);
     const source = this.loaded ? this.map?.getSource('urbanflow-transit') : null;
     source?.setData(this.pendingTransit);
+    this.syncVehicleMarkers(snapshot.vehicles || []);
     return this.pendingTransit.features.length;
+  }
+
+  syncVehicleMarkers(vehicles) {
+    if (!this.map || !this.loaded || this.disposed || typeof document === 'undefined') return;
+    const wanted = new Set();
+    for (const vehicle of vehicles) {
+      const position = vehicle?.position;
+      if (!Array.isArray(position) || position.length < 2 || !position.every(Number.isFinite)) continue;
+      const id = String(vehicle.id);
+      wanted.add(id);
+      let entry = this.vehicleMarkers.get(id);
+      if (!entry) {
+        const element = document.createElement('span');
+        element.className = 'atlas-vector-vehicle';
+        const body = document.createElement('span'); body.className = 'atlas-vector-vehicle__body';
+        const windows = document.createElement('span'); windows.className = 'atlas-vector-vehicle__windows';
+        const front = document.createElement('span'); front.className = 'atlas-vector-vehicle__front';
+        body.append(windows, front); element.append(body);
+        entry = { element, marker: new this.maplibre.Marker({ element, anchor: 'center' }), added: false };
+        this.vehicleMarkers.set(id, entry);
+      }
+      const type = vehicle.transportType === 'tram' ? 'tram' : 'bus';
+      entry.element.dataset.transportType = type;
+      entry.element.dataset.selected = String(Boolean(vehicle.selected));
+      entry.element.style.setProperty('--vehicle-heading', `${Number.isFinite(vehicle.heading) ? vehicle.heading : 0}deg`);
+      entry.element.setAttribute('aria-label', `${type === 'tram' ? 'Tramwaj' : 'Autobus'} · linia ${vehicle.lineId || ''}`);
+      entry.element.title = `${type === 'tram' ? 'Tramwaj' : 'Autobus'} · linia ${vehicle.lineId || ''}`;
+      entry.marker.setLngLat([position[1], position[0]]);
+      if (!entry.added) { entry.marker.addTo(this.map); entry.added = true; }
+    }
+    for (const [id, entry] of this.vehicleMarkers) {
+      if (wanted.has(id)) continue;
+      entry.marker.remove(); this.vehicleMarkers.delete(id);
+    }
+  }
+
+  refreshAtlasBuildings() {
+    if (!this.map || !this.loaded || this.disposed || Date.now() - (this.lastBuildingsRefreshAt || 0) < 800) return;
+    this.lastBuildingsRefreshAt = Date.now();
+    try {
+      const sourceFeatures = this.map.querySourceFeatures('osm', { sourceLayer: 'buildings' }).slice(0, 12000);
+      const seen = new Set();
+      const features = [];
+      for (const feature of sourceFeatures) {
+        const geometry = feature?.geometry;
+        if (!geometry || !['Polygon', 'MultiPolygon'].includes(geometry.type)) continue;
+        const hash = atlasBuildingGeometryHash(geometry);
+        const atlasPalette = hash % BUILDING_PALETTE.length;
+        const key = `${geometry.type}:${hash}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        features.push({ type: 'Feature', id: key, properties: { atlasPalette, atlasIllustrativeHeight: 5 + (hash % 1100) / 100 }, geometry });
+      }
+      this.map.getSource('urbanflow-buildings')?.setData({ type: 'FeatureCollection', features });
+      this.visibleBuildingCount = features.length;
+    } catch (error) {
+      this.lastError = error;
+    }
+  }
+
+  async refreshProtectedSites() {
+    if (!this.map || this.disposed || this.protectedSitesLoaded) return;
+    this.protectedSitesLoaded = true;
+    try {
+      const response = await fetch('/data/atlas-city/protected-sites.geojson', { cache: 'force-cache' });
+      if (!response.ok) throw new Error(`Protected reference layer returned ${response.status}`);
+      const collection = await response.json();
+      if (this.disposed || !this.map) return;
+      for (const feature of collection.features || []) {
+        const [lng, lat] = feature.geometry?.coordinates || [];
+        if (feature.geometry?.type !== 'Point' || !Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+        const element = document.createElement('span');
+        element.className = 'atlas-protected-anchor';
+        const mark = document.createElement('span');
+        mark.className = 'atlas-protected-anchor__mark';
+        mark.setAttribute('aria-hidden', 'true');
+        mark.textContent = '✦';
+        const label = document.createElement('span');
+        label.className = 'atlas-protected-anchor__label';
+        label.textContent = feature.properties?.reference || feature.id;
+        element.append(mark, label);
+        element.setAttribute('role', 'img');
+        element.setAttribute('aria-label', `${feature.properties?.reference || feature.id}. Punkt referencyjny z OSM; nie oznacza granicy prawnej.`);
+        element.title = feature.properties?.note || 'Punkt referencyjny OSM; nie jest granicą prawną.';
+        const marker = new this.maplibre.Marker({ element, anchor: 'center' }).setLngLat([lng, lat]).addTo(this.map);
+        this.protectedMarkers.set(String(feature.id), marker);
+      }
+    } catch (error) {
+      this.lastError = error;
+    }
   }
 
   refreshOsmLabels() {
@@ -256,6 +374,10 @@ export class MapLibreAtlasCityAdapter {
     this.loaded = false;
     for (const marker of this.markers.values()) marker.remove();
     this.markers.clear();
+    for (const marker of this.protectedMarkers.values()) marker.remove();
+    this.protectedMarkers.clear();
+    for (const entry of this.vehicleMarkers.values()) entry.marker.remove();
+    this.vehicleMarkers.clear();
     const map = this.map;
     this.map = null;
     if (map && this.contextLost) map.getCanvas?.()?.removeEventListener('webglcontextlost', this.contextLost);

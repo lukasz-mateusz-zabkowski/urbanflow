@@ -255,7 +255,8 @@ export class GameMap {
     const vehicles = [...this.vehicles.values()].slice(0, MAX_VEHICLE_MARKERS).flatMap(vehicle => {
       const position = vehicle.marker.getLatLng?.();
       return position && Number.isFinite(position.lat) && Number.isFinite(position.lng)
-        ? [{ id: `${vehicle.record.line.id}:${vehicle.index}`, lineId: vehicle.record.line.id, position: [position.lat, position.lng] }]
+        ? [{ id: `${vehicle.record.line.id}:${vehicle.index}`, lineId: vehicle.record.line.id, transportType: vehicle.record.line.type,
+          selected: this.selectedLineId === vehicle.record.line.id, heading: vehicle.headingDegrees ?? 0, position: [position.lat, position.lng] }]
         : [];
     });
     return { lines, stops, vehicles };
@@ -826,6 +827,8 @@ export class GameMap {
       const { line, metrics, geometry, activeFleet } = vehicle.record;
       const phase = vehiclePhase((line.ageMinutes ?? this.state.elapsedMinutes) + extraMinutes, vehicle.index, activeFleet, metrics.effectiveFrequency, metrics.travelMinutes, metrics.roundTripMinutes);
       const position = positionOnRoute(geometry, phase.progress, phase.direction); if (!position) return;
+      vehicle.currentPhase = phase;
+      vehicle.headingDegrees = position.heading;
       this.renderer.refreshGeometry(vehicle.marker, position.latlng); vehicle.heading?.style.setProperty('--heading', `${position.heading}deg`);
     });
   }
