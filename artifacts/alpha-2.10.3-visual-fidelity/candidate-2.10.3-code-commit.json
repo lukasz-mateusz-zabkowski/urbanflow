@@ -1,0 +1,128 @@
+{
+  "generatedAt": "2026-12-08T14:01:11.692Z",
+  "baseUrl": "http://127.0.0.1:3119",
+  "version": "2.10.3-alpha",
+  "commit": "d151fb5373516fccdd688852fc61e2f95eaceb70",
+  "viewport": {
+    "width": 1672,
+    "height": 941,
+    "deviceScaleFactor": 1
+  },
+  "browser": "159.0.8154.6",
+  "methodology": "Headless Chromium, paused deterministic new Krakow campaign; three fixed MapLibre camera phases, 2.5 s easing plus 6 s rAF sampling each. rAF is renderer/browser presentation cadence, not game simulation tick rate and not physical Surface Book performance.",
+  "samples": [
+    {
+      "phase": {
+        "name": "city-overview-z14",
+        "center": [
+          19.9372,
+          50.0614
+        ],
+        "zoom": 14.2,
+        "pitch": 32,
+        "bearing": -8
+      },
+      "windowMs": 6007,
+      "frames": 361,
+      "fps": 60.1,
+      "frameIntervalMedianMs": 16.7,
+      "frameIntervalP95Ms": 16.8,
+      "maxFrameIntervalMs": 16.8,
+      "stallsOver50ms": 0,
+      "heapUsedMb": 82.4,
+      "buildings": 0,
+      "buildingStats": {
+        "viewportCacheHits": 0,
+        "lowZoomSkips": 1,
+        "sourceQueries": 0,
+        "rawFeatures": 0,
+        "duplicateFeatures": 0,
+        "geometryProcessed": 0,
+        "visibleFeatures": 0,
+        "sourceUpdates": 0,
+        "lastDurationMs": 0
+      },
+      "vehicleMarkers": 0,
+      "webglContext": "maplibre-webgl-active"
+    },
+    {
+      "phase": {
+        "name": "old-town-z16",
+        "center": [
+          19.9347,
+          50.0538
+        ],
+        "zoom": 16,
+        "pitch": 42,
+        "bearing": -8
+      },
+      "windowMs": 6022,
+      "frames": 359,
+      "fps": 59.6,
+      "frameIntervalMedianMs": 16.7,
+      "frameIntervalP95Ms": 16.8,
+      "maxFrameIntervalMs": 50,
+      "stallsOver50ms": 0,
+      "heapUsedMb": 82.4,
+      "buildings": 4688,
+      "buildingStats": {
+        "viewportCacheHits": 1,
+        "lowZoomSkips": 1,
+        "sourceQueries": 1,
+        "rawFeatures": 4709,
+        "duplicateFeatures": 21,
+        "geometryProcessed": 4709,
+        "visibleFeatures": 4688,
+        "sourceUpdates": 1,
+        "lastDurationMs": 204,
+        "lastWallDurationMs": 2501.7000000029802
+      },
+      "vehicleMarkers": 0,
+      "webglContext": "maplibre-webgl-active"
+    },
+    {
+      "phase": {
+        "name": "green-corridor-z15",
+        "center": [
+          19.9347,
+          50.0538
+        ],
+        "zoom": 15.2,
+        "pitch": 38,
+        "bearing": 18
+      },
+      "windowMs": 6012,
+      "frames": 356,
+      "fps": 59.2,
+      "frameIntervalMedianMs": 16.7,
+      "frameIntervalP95Ms": 16.8,
+      "maxFrameIntervalMs": 50,
+      "stallsOver50ms": 0,
+      "heapUsedMb": 82.4,
+      "buildings": 10784,
+      "buildingStats": {
+        "viewportCacheHits": 2,
+        "lowZoomSkips": 1,
+        "sourceQueries": 2,
+        "rawFeatures": 10887,
+        "duplicateFeatures": 103,
+        "geometryProcessed": 10887,
+        "visibleFeatures": 10784,
+        "sourceUpdates": 2,
+        "lastDurationMs": 447.1,
+        "lastWallDurationMs": 5629.300000000745
+      },
+      "vehicleMarkers": 0,
+      "webglContext": "maplibre-webgl-active"
+    }
+  ],
+  "aggregate": {
+    "frameIntervalMedianMs": 16.7,
+    "frameIntervalP95Ms": 16.8,
+    "maxFrameIntervalMs": 50,
+    "stallsOver50ms": 0,
+    "totalFrames": 1076,
+    "maxHeapUsedMb": 82.4
+  },
+  "pageErrors": []
+}
