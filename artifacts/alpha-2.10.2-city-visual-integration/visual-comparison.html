@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UrbanFlow Atlas 2.10.2 — porównanie wizualne</title>
+<style>
+  :root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#0e2728;color:#e7f0eb}
+  body{margin:0;padding:24px;max-width:1800px;margin-inline:auto}
+  h1{font-size:clamp(1.4rem,3vw,2.4rem)}
+  section{margin:28px 0;padding:18px;border:1px solid #41645b;border-radius:16px;background:#143331}
+  .compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+  figure{margin:0;min-width:0}img{display:block;width:100%;height:auto;border-radius:10px;background:#eee}
+  figcaption{padding:9px 2px;color:#b9cec5}strong{color:#f3d37d}
+  @media(max-width:760px){body{padding:12px}.compare{grid-template-columns:1fr}section{padding:12px}}
+</style>
+<h1>Atlas City 2.10.2 — zatwierdzone referencje i zrzuty rzeczywistej gry</h1>
+<p>Referencje są oryginalnymi plikami w sąsiednim worktree audytu. Zrzuty poniżej pochodzą z kampanii UrbanFlow 2.10.2; nie są renderami koncepcyjnymi.</p>
+<section>
+  <h2>REF-01 · Atlas City — ilustracyjna mapa miasta</h2>
+  <div class="compare">
+    <figure><img src="../../../urbanflow-alpha-2.9.1-visual-fidelity/docs/visual-references/atlas-reference-01.png" alt="Oryginalna referencja Atlas City 01"><figcaption>Referencja 01 · oryginał właściciela</figcaption></figure>
+    <figure><img src="actual-krakow-wawel-old-town-390x844.png" alt="Rzeczywista kampania UrbanFlow 2.10.2 nad Wawelem"><figcaption>Gra 2.10.2 · OSM Kraków, Wawel i Stare Miasto · mobilny kadr</figcaption></figure>
+  </div>
+</section>
+<section>
+  <h2>REF-05 · Atlas Network — wybrana linia i zarządzanie siecią</h2>
+  <div class="compare">
+    <figure><img src="../../../urbanflow-alpha-2.9.1-visual-fidelity/docs/visual-references/atlas-reference-05.png" alt="Oryginalna referencja Atlas Network 05"><figcaption>Referencja 05 · oryginał właściciela</figcaption></figure>
+    <figure><img src="actual-krakow-campaign-route-detail-1366x768.png" alt="Szczegóły linii autobusowej z prawdziwej kampanii"><figcaption>Gra 2.10.2 · linia i pojazd z aktualnego stanu kampanii</figcaption></figure>
+  </div>
+</section>
+</html>

@@ -14,15 +14,39 @@ function atlasBuildingGeometryHash(geometry) {
   let hash = 2166136261;
   const visit = value => {
     if (Array.isArray(value)) { for (const item of value) visit(item); return; }
-    const number = Math.round(Number(value) * 1e5);
+    const number = Math.round(Number(value) * 1e7);
     for (const byte of [number & 255, (number >>> 8) & 255, (number >>> 16) & 255, (number >>> 24) & 255]) hash = Math.imul(hash ^ byte, 16777619);
   };
   visit(coordinates);
   return hash >>> 0;
 }
 
+function atlasBuildingGeometryKey(geometry) {
+  const coordinates = geometry?.coordinates;
+  if (!coordinates) return null;
+  let first = 2166136261;
+  let second = 0x9e3779b9;
+  const visit = value => {
+    if (Array.isArray(value)) { for (const item of value) visit(item); return; }
+    const number = Math.round(Number(value) * 1e7);
+    for (const byte of [number & 255, (number >>> 8) & 255, (number >>> 16) & 255, (number >>> 24) & 255]) {
+      first = Math.imul(first ^ byte, 16777619);
+      second = Math.imul(second ^ byte, 0x85ebca6b);
+    }
+  };
+  visit(coordinates);
+  return `${geometry.type}:${first >>> 0}:${second >>> 0}`;
+}
+
 export const atlasBuildingPaletteIndex = geometry => atlasBuildingGeometryHash(geometry) % BUILDING_PALETTE.length;
 export const atlasBuildingIllustrativeHeight = geometry => 5 + (atlasBuildingGeometryHash(geometry) % 1100) / 100;
+
+function atlasViewportSignature(map) {
+  const bounds = map?.getBounds?.()?.toArray?.();
+  const zoom = map?.getZoom?.();
+  if (!Array.isArray(bounds) || bounds.length !== 2 || !Number.isFinite(zoom)) return null;
+  return `${zoom.toFixed(3)}:${bounds.flat().map(value => Number(value).toFixed(5)).join(',')}`;
+}
 
 const landColors = [
   'match', ['get', 'kind'],
@@ -76,6 +100,7 @@ export function buildAtlasCityStyle(pmtilesUrl) {
       { id: 'atlas-buildings-ground', type: 'fill', source: 'urbanflow-buildings', minzoom: 14, paint: { 'fill-color': ['match', ['get', 'atlasPalette'], 0, BUILDING_PALETTE[0], 1, BUILDING_PALETTE[1], 2, BUILDING_PALETTE[2], 3, BUILDING_PALETTE[3], 4, BUILDING_PALETTE[4], BUILDING_PALETTE[5]], 'fill-outline-color': '#bca58b', 'fill-opacity': 0.97 } },
       { id: 'atlas-buildings-volume', type: 'fill-extrusion', source: 'urbanflow-buildings', minzoom: 14.5, metadata: { 'urbanflow:height-is-illustrative': true, 'urbanflow:palette-is-decorative': true }, paint: { 'fill-extrusion-color': ['match', ['get', 'atlasPalette'], 0, BUILDING_PALETTE[0], 1, BUILDING_PALETTE[1], 2, BUILDING_PALETTE[2], 3, BUILDING_PALETTE[3], 4, BUILDING_PALETTE[4], BUILDING_PALETTE[5]], 'fill-extrusion-height': ['get', 'atlasIllustrativeHeight'], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': 0.98, 'fill-extrusion-vertical-gradient': true } },
       { id: 'atlas-buildings-contours', type: 'line', source: 'urbanflow-buildings', minzoom: 15.5, paint: { 'line-color': '#a58d75', 'line-width': ['interpolate', ['linear'], ['zoom'], 15.5, 0.25, 17, 0.65], 'line-opacity': 0.84 } },
+      { id: 'osm-landmark-halo', type: 'circle', source: 'osm', 'source-layer': 'pois', minzoom: 14, filter: ['any', ['==', ['get', 'historic'], 'castle'], ['==', ['get', 'amenity'], 'place_of_worship']], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 3.2, 17, 7], 'circle-color': ['case', ['==', ['get', 'historic'], 'castle'], '#a65b3e', '#687e5a'], 'circle-stroke-color': '#fff9e8', 'circle-stroke-width': 2, 'circle-opacity': 0.98 } },
       { id: 'osm-heritage-markers', type: 'circle', source: 'osm', 'source-layer': 'pois', filter: ['in', ['get', 'historic'], ['literal', ['castle', 'monument', 'ruins', 'archaeological_site']]], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 2.6, 16, 5], 'circle-color': '#b87545', 'circle-stroke-color': '#fff8e9', 'circle-stroke-width': 1.6, 'circle-opacity': 0.96 } },
       osmLayer({ id: 'osm-place-points', type: 'circle', source: 'osm', 'source-layer': 'place_labels', minzoom: 6, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 1.4, 12, 3], 'circle-color': '#526f63', 'circle-stroke-color': '#f8f5e8', 'circle-stroke-width': 1 } }),
       osmLayer({ id: 'osm-transport-stops', type: 'circle', source: 'osm', 'source-layer': 'public_transport', minzoom: 12, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 1.5, 16, 3], 'circle-color': '#367b70', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1 } })
@@ -159,6 +184,9 @@ export class MapLibreAtlasCityAdapter {
     this.protectedMarkers = new Map();
     this.lastError = null;
     this.lastHeritageQueryAt = 0;
+    this.lastBuildingsViewportKey = null;
+    this.lastBuildingsFeatureSignature = null;
+    this.buildingRefreshStats = { viewportCacheHits: 0, sourceQueries: 0, rawFeatures: 0, duplicateFeatures: 0, geometryProcessed: 0, visibleFeatures: 0, sourceUpdates: 0, lastDurationMs: 0 };
   }
 
   initialize(container, { center = DEFAULT_CENTER, zoom = 14.25 } = {}) {
@@ -264,26 +292,49 @@ export class MapLibreAtlasCityAdapter {
   }
 
   refreshAtlasBuildings() {
-    if (!this.map || !this.loaded || this.disposed || Date.now() - (this.lastBuildingsRefreshAt || 0) < 800) return;
-    this.lastBuildingsRefreshAt = Date.now();
+    if (!this.map || !this.loaded || this.disposed) return false;
+    const viewportKey = atlasViewportSignature(this.map);
+    if (!viewportKey) return false;
+    if (viewportKey === this.lastBuildingsViewportKey) {
+      this.buildingRefreshStats.viewportCacheHits++;
+      return false;
+    }
+    const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
-      const sourceFeatures = this.map.querySourceFeatures('osm', { sourceLayer: 'buildings' }).slice(0, 12000);
+      const sourceFeatures = this.map.querySourceFeatures('osm', { sourceLayer: 'buildings' }) || [];
       const seen = new Set();
       const features = [];
+      let geometryProcessed = 0;
       for (const feature of sourceFeatures) {
         const geometry = feature?.geometry;
         if (!geometry || !['Polygon', 'MultiPolygon'].includes(geometry.type)) continue;
+        geometryProcessed++;
         const hash = atlasBuildingGeometryHash(geometry);
         const atlasPalette = hash % BUILDING_PALETTE.length;
-        const key = `${geometry.type}:${hash}`;
-        if (seen.has(key)) continue;
+        const key = atlasBuildingGeometryKey(geometry);
+        if (!key || seen.has(key)) continue;
         seen.add(key);
         features.push({ type: 'Feature', id: key, properties: { atlasPalette, atlasIllustrativeHeight: 5 + (hash % 1100) / 100 }, geometry });
       }
-      this.map.getSource('urbanflow-buildings')?.setData({ type: 'FeatureCollection', features });
+      const signature = [...seen].sort().join('|');
+      this.buildingRefreshStats.sourceQueries++;
+      this.buildingRefreshStats.rawFeatures = sourceFeatures.length;
+      this.buildingRefreshStats.duplicateFeatures = Math.max(0, geometryProcessed - features.length);
+      this.buildingRefreshStats.geometryProcessed = geometryProcessed;
+      this.buildingRefreshStats.visibleFeatures = features.length;
       this.visibleBuildingCount = features.length;
+      if (signature !== this.lastBuildingsFeatureSignature) {
+        this.map.getSource('urbanflow-buildings')?.setData({ type: 'FeatureCollection', features });
+        this.lastBuildingsFeatureSignature = signature;
+        this.buildingRefreshStats.sourceUpdates++;
+      }
+      this.lastBuildingsViewportKey = viewportKey;
+      const endedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      this.buildingRefreshStats.lastDurationMs = Math.max(0, endedAt - startedAt);
+      return true;
     } catch (error) {
       this.lastError = error;
+      return false;
     }
   }
 
@@ -320,15 +371,17 @@ export class MapLibreAtlasCityAdapter {
   }
 
   refreshOsmLabels() {
-    if (!this.map || !this.loaded || this.disposed || Date.now() - this.lastHeritageQueryAt < 650) return;
-    this.lastHeritageQueryAt = Date.now();
+    if (!this.map || !this.loaded || this.disposed) return;
+    const viewportKey = atlasViewportSignature(this.map);
+    if (!viewportKey || viewportKey === this.lastLabelsViewportKey) return;
     const candidates = [];
     for (const [sourceLayer, predicate, className, limit] of [
       ['place_labels', feature => Boolean(feature.properties?.name), 'atlas-osm-place-label', 12],
-      ['pois', feature => ['castle', 'monument', 'ruins', 'archaeological_site'].includes(feature.properties?.historic) && Boolean(feature.properties?.name), 'atlas-osm-heritage-label', 12]
+      ['pois', feature => (['monument', 'ruins', 'archaeological_site'].includes(feature.properties?.historic)
+        || feature.properties?.amenity === 'place_of_worship' || feature.properties?.tourism === 'attraction') && Boolean(feature.properties?.name), 'atlas-osm-heritage-label', 18]
     ]) {
       try {
-        for (const feature of this.map.querySourceFeatures('osm').filter(item => item.sourceLayer === sourceLayer)) {
+        for (const feature of this.map.querySourceFeatures('osm', { sourceLayer })) {
           if (!predicate(feature) || feature.geometry?.type !== 'Point') continue;
           const name = String(feature.properties.name).trim();
           const [lng, lat] = feature.geometry.coordinates || [];
@@ -338,6 +391,7 @@ export class MapLibreAtlasCityAdapter {
           candidates.push({ key, name, lng, lat, className, historic: feature.properties.historic || '' });
           if (candidates.filter(item => item.className === className).length >= limit) break;
         }
+        this.lastLabelsViewportKey = viewportKey;
       } catch (error) {
         this.lastError = error;
       }

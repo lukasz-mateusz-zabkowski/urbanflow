@@ -1,7 +1,7 @@
 import { getCity, loadStops } from './cities.js?v=11';
 import { UrbanFlowGame } from './game.js?v=15';
-import { GameMap } from './map.js?v=20';
-import { UI, confirmAction } from './ui.js?v=23';
+import { GameMap } from './map.js?v=21';
+import { UI, confirmAction } from './ui.js?v=24';
 import { TRANSPORT_TYPES } from './transport.js?v=10';
 import { SIMULATION } from './simulation.js?v=10';
 import { applyAtlasTheme, loadAtlasTheme } from './theme.js?v=11';
@@ -192,15 +192,22 @@ if (initial.state) await startCity(initial.state);
 const rendererDevTools = document.getElementById('atlasRendererDevTools');
 const rendererToggle = document.getElementById('atlasRendererToggle');
 const rendererStatus = document.getElementById('atlasRendererStatus');
-if (new URLSearchParams(location.search).get('atlasRenderer') === 'dev') {
-  rendererDevTools.hidden = false;
+if (rendererDevTools && rendererToggle && rendererStatus) {
+  rendererDevTools.hidden = true;
   const refreshRendererControls = () => {
     const active = Boolean(gameMap?.mapLibrePreviewActive);
+    const campaignActive = Boolean(gameMap && !gameElement.classList.contains('is-hidden'));
+    const supportedView = ui?.atlasPreferences?.view !== 'planning' && ui?.atlasPreferences?.perspective !== 'regional';
+    rendererDevTools.hidden = !campaignActive || !supportedView;
+    const cityToolRail = document.getElementById('atlasCityToolRail');
+    if (cityToolRail) cityToolRail.hidden = !active;
     rendererToggle.setAttribute('aria-pressed', String(active));
-    rendererToggle.textContent = active ? 'Podgląd: Atlas Vector' : 'Podgląd: Leaflet';
-    rendererToggle.disabled = !gameMap || gameElement.classList.contains('is-hidden');
+    rendererToggle.textContent = active ? 'Mapa: Atlas Vector' : 'Mapa: Leaflet';
+    rendererToggle.disabled = !campaignActive;
   };
   window.addEventListener('urbanflow:campaign-ready', refreshRendererControls);
+  window.addEventListener('urbanflow:atlas-view-change', refreshRendererControls);
+  window.addEventListener('urbanflow:atlas-perspective-change', refreshRendererControls);
   rendererToggle.addEventListener('click', async () => {
     if (!gameMap || rendererToggle.disabled) return;
     if (gameMap.mapLibrePreviewActive) {
@@ -228,7 +235,7 @@ if (new URLSearchParams(location.search).get('atlasRenderer') === 'dev') {
       window.__urbanflowAtlasVector = adapter;
       const active = gameMap.enableMapLibrePreview(adapter);
       if (!active) throw new Error('Prototyp jest dostępny wyłącznie dla perspektywy miejskiej.');
-      rendererStatus.textContent = 'Atlas Vector · lokalny OSM/Shortbread · podgląd bez zmian kampanii.';
+      rendererStatus.textContent = 'OSM lokalnie · kampania bez zmian.';
       refreshRendererControls();
     } catch (error) {
       rendererStatus.textContent = `Nie udało się uruchomić Atlas Vector; Leaflet pozostał aktywny: ${error.message}`;

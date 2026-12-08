@@ -13,6 +13,10 @@ import {
 } from '../public/js/maplibre-atlas-adapter.js';
 
 test('versioned local Krakow PMTiles payload matches its manifest checksum and licensing metadata', async () => {
+  const packageInfo = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const lockInfo = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
+  assert.equal(packageInfo.version, '2.10.2-alpha');
+  assert.equal(lockInfo.packages[''].version, packageInfo.version);
   const manifest = JSON.parse(await readFile(new URL('../public/data/atlas-city/manifest.json', import.meta.url), 'utf8'));
   const tileArchive = await readFile(new URL('../public/data/atlas-city/krakow-shortbread.pmtiles', import.meta.url));
   const sha256 = createHash('sha256').update(tileArchive).digest('hex');
@@ -31,14 +35,17 @@ test('Atlas City style uses local OSM geometry, differentiated illustrative buil
   assert.equal(style.metadata['urbanflow:data-version'], 'bbbike-cracow-2026-11-29');
   assert.ok(style.layers.some(layer => layer.id === 'osm-water' && layer['source-layer'] === 'water_polygons'));
   assert.ok(style.layers.some(layer => layer.id === 'osm-streets' && layer['source-layer'] === 'streets'));
-  assert.equal(style.sources['urbanflow-buildings'].type, 'geojson');
+  assert.ok(style.layers.some(layer => layer.id === 'osm-landmark-halo' && layer['source-layer'] === 'pois'), 'Wawel and mapped worship sites are visually emphasized from OSM POI data');
+  assert.equal(style.sources.osm.type, 'vector');
+  assert.equal(style.sources['urbanflow-buildings'].type, 'geojson', 'OSM tile schema has no stable building ID or style fields, so decorative attributes are derived in a view cache');
   const buildings = style.layers.find(layer => layer.id === 'atlas-buildings-volume');
+  assert.equal(buildings.source, 'urbanflow-buildings');
   assert.equal(buildings.type, 'fill-extrusion');
   assert.deepEqual(buildings.paint['fill-extrusion-height'], ['get', 'atlasIllustrativeHeight']);
   assert.equal(buildings.metadata['urbanflow:height-is-illustrative'], true);
   assert.equal(buildings.metadata['urbanflow:palette-is-decorative'], true);
-  assert.ok(style.layers.some(layer => layer.id === 'atlas-buildings-shadow'));
-  assert.ok(style.layers.some(layer => layer.id === 'atlas-buildings-contours'));
+  assert.ok(style.layers.some(layer => layer.id === 'atlas-buildings-shadow' && layer.source === 'urbanflow-buildings'));
+  assert.ok(style.layers.some(layer => layer.id === 'atlas-buildings-contours' && layer.source === 'urbanflow-buildings'));
   const a = { type: 'Polygon', coordinates: [[[19.9, 50.0], [19.9001, 50.0], [19.9001, 50.0001], [19.9, 50.0]]] };
   const b = { type: 'Polygon', coordinates: [[[19.91, 50.0], [19.9101, 50.0], [19.9101, 50.0001], [19.91, 50.0]]] };
   assert.equal(atlasBuildingPaletteIndex(a), atlasBuildingPaletteIndex(structuredClone(a)), 'geometry styling is deterministic');
@@ -51,6 +58,54 @@ test('Atlas City style uses local OSM geometry, differentiated illustrative buil
   assert.equal(protectedSites.metadata.legalBoundaryClaim, false);
   assert.deepEqual(protectedSites.features.map(feature => feature.properties.reference), ['Zamek Wawel', 'Stare Miasto']);
   assert.ok(protectedSites.features.every(feature => feature.geometry.type === 'Point' && feature.properties.boundary === false));
+});
+
+test('Atlas building rendering reuses unchanged viewport data and avoids redundant OSM scans and source updates', async () => {
+  const calls = [];
+  const sources = new Map();
+  sources.set('urbanflow-buildings', { setData: data => calls.push(['setData', 'urbanflow-buildings', data]) });
+  const handlers = new Map();
+  const map = {
+    on: (name, ...args) => { calls.push(['on', name]); if (typeof args.at(-1) === 'function') handlers.set(`${name}:${args.length > 1 ? String(args[0]) : ''}`, args.at(-1)); },
+    off: () => {}, addSource: (id, spec) => sources.set(id, { spec, setData: data => calls.push(['setData', id, data]) }),
+    getSource: id => sources.get(id), addLayer: layer => calls.push(['layer', layer.id]), addControl: () => {}, remove: () => {},
+    getCenter: () => ({ lng: 19.94, lat: 50.06 }), getZoom: () => 15, resize: () => {}, setStyle: () => {}, flyTo: () => {}, fitBounds: () => {},
+    getCanvas: () => ({ addEventListener: () => {}, removeEventListener: () => {} }),
+    cameraBounds: [[19.92, 50.04], [19.96, 50.08]],
+    getBounds() { return { toArray: () => this.cameraBounds }; },
+    getZoom: () => 15,
+    querySourceFeatures: (...args) => { calls.push(['querySourceFeatures', ...args]); return [{ geometry: { type: 'Polygon', coordinates: [[[19.9, 50], [19.91, 50], [19.91, 50.01], [19.9, 50]]] } }, { geometry: { type: 'Polygon', coordinates: [[[19.9, 50], [19.91, 50], [19.91, 50.01], [19.9, 50]]] } }]; }
+  };
+  const maplibregl = { Map: class { constructor() { return map; } }, NavigationControl: class {}, addProtocol: () => {}, getVersion: () => '6.20.0', Marker: class { setLngLat() { return this; } addTo() { return this; } remove() {} } };
+  const adapter = new MapLibreAtlasCityAdapter({ maplibre: maplibregl, pmtilesUrl: 'http://localhost/data/test.pmtiles' });
+  adapter.initialize({}, {});
+  handlers.get('load:')();
+  handlers.get('idle:')();
+  handlers.get('idle:')();
+  map.cameraBounds = [[19.921, 50.041], [19.961, 50.081]];
+  handlers.get('idle:')();
+  assert.equal(calls.filter(call => call[0] === 'querySourceFeatures' && call[1] === 'osm' && call[2]?.sourceLayer === 'buildings').length, 2);
+  assert.equal(calls.filter(call => call[0] === 'setData' && call[1] === 'urbanflow-buildings').length, 1);
+  assert.equal(adapter.visibleBuildingCount, 1, 'overlapping vector tile copies are deduplicated without a visible-feature cap');
+  assert.equal(adapter.buildingRefreshStats.duplicateFeatures, 1);
+  assert.equal(adapter.buildingRefreshStats.viewportCacheHits, 1);
+  assert.equal(adapter.buildingRefreshStats.sourceQueries, 2);
+  assert.equal(adapter.buildingRefreshStats.sourceUpdates, 1);
+  adapter.dispose();
+});
+
+test('Atlas building cache does not truncate visible features above the former 12000 geometry cap', () => {
+  const calls = [];
+  const geometryFor = index => ({ type: 'Polygon', coordinates: [[[19.9 + index / 1e6, 50], [19.9001 + index / 1e6, 50], [19.9001 + index / 1e6, 50.0001], [19.9 + index / 1e6, 50]]] });
+  const features = Array.from({ length: 12005 }, (_, index) => ({ geometry: geometryFor(index) }));
+  const map = { getBounds: () => ({ toArray: () => [[19.92, 50.04], [19.96, 50.08]] }), getZoom: () => 15,
+    querySourceFeatures: () => features, getSource: () => ({ setData: data => calls.push(data) }) };
+  const adapter = Object.create(MapLibreAtlasCityAdapter.prototype);
+  Object.assign(adapter, { map, loaded: true, disposed: false, lastBuildingsViewportKey: null, lastBuildingsFeatureSignature: null,
+    buildingRefreshStats: { viewportCacheHits: 0, sourceQueries: 0, rawFeatures: 0, duplicateFeatures: 0, geometryProcessed: 0, visibleFeatures: 0, sourceUpdates: 0, lastDurationMs: 0 } });
+  assert.equal(adapter.refreshAtlasBuildings(), true);
+  assert.equal(adapter.visibleBuildingCount, 12005);
+  assert.equal(calls[0].features.length, 12005);
 });
 
 test('PMTiles header identifies the committed payload as a valid local vector tile archive', async () => {

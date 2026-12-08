@@ -1,0 +1,31 @@
+{
+  "campaign": "Kraków (new campaign, normal UI)",
+  "lineId": "line-1",
+  "selectedStopIds": [
+    "zielonki",
+    "krowodrza"
+  ],
+  "routeCoordinateCount": 147,
+  "geometryMatchesSavedCampaign": true,
+  "elapsedMinutes": 342,
+  "performance": {
+    "sampleWindowMs": 1440,
+    "renderedFrames": 3,
+    "frameIntervalMedianMs": 483.4,
+    "frameIntervalP95Ms": 516.6,
+    "browserHeapUsedMb": 61
+  },
+  "liveVehicleIds": [
+    "vehicle:line-1:0",
+    "vehicle:line-1:1"
+  ],
+  "markerCoordinatesMatchTransitFeatures": true,
+  "vehicleMarkerDisplay": {
+    "x": 435,
+    "y": 377,
+    "width": 34,
+    "height": 40,
+    "display": "grid",
+    "bodyColor": "rgb(54, 140, 160)"
+  }
+}

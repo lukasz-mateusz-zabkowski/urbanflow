@@ -18,6 +18,14 @@ import { LAND_USE_TYPES, landUseDominantUse, landUseDirection, landUseLabel } fr
 import { INVESTMENT_CATALOG } from './investments.js?v=1';
 import { contextualHints, getOnboardingStep, onboardingProgress, onboardingStatus } from './onboarding.js?v=1';
 import { ATLAS_VIEWS, filterAndSortLines, loadAtlasPreferences, regionalNetworkSummary, saveAtlasPreferences } from './atlas.js?v=2';
+
+const ATLAS_VIEW_ICONS = Object.freeze({
+  transport: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18 9 6l6 12 5-12M4 18h16M9 6h11"/><circle cx="4" cy="18" r="1.5"/><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="18" r="1.5"/><circle cx="20" cy="6" r="1.5"/></svg>',
+  planning: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 10 5h4l5 14M7 14h10M4 19h16"/><circle cx="10" cy="5" r="1.5"/><circle cx="19" cy="19" r="1.5"/></svg>',
+  passengers: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="7" r="3"/><circle cx="17" cy="8" r="2.5"/><path d="M2.5 19a5.5 5.5 0 0 1 11 0M14 14a4.5 4.5 0 0 1 7.5 5"/></svg>',
+  development: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9l5-3v14M9 20V4l6 3v13M15 20v-9l5-3v12M2 20h20M6 12h1m5-4h1m-1 4h1m5 1h1"/></svg>',
+  operations: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18a8 8 0 1 1 16 0M12 12l5-4M7 18h10"/><circle cx="12" cy="12" r="1.5"/></svg>'
+});
 import { applyOperationalDecisionSafely, compareOperationalDecision, fleetManagementSnapshot, operationalDecisionFingerprint } from './operations.js?v=2';
 import { financeForecast, financeGoals, financeHistory, financeSnapshot, plannedFinancialCommitments } from './finance.js?v=1';
 import { appendSessionDecision, buildGameplayDecisionJournal, buildGameplaySessionReport } from './gameplay-insights.js?v=2';
@@ -193,7 +201,7 @@ export class UI {
         return;
       }
       if (action === 'analytics-mode') { this.setAnalyticsModeFromControl(button.dataset.mode); return; }
-      if (action === 'atlas-view') { this.setAtlasView(button.dataset.view); return; }
+      if (action === 'atlas-view' || action === 'atlas-rail-view') { this.setAtlasView(button.dataset.view); return; }
       if (action === 'regional-center') { this.map.focusRegional(); return; }
       if (action === 'regional-select') {
         this.selectPlace(button.dataset.point);
@@ -981,6 +989,7 @@ export class UI {
     const changedLayer = updateLayer && this.game.state.analyticsMode !== selected.analyticsMode;
     if (changedLayer) this.checkResult(this.game.setAnalyticsMode(selected.analyticsMode));
     else this.render();
+    window.dispatchEvent(new Event('urbanflow:atlas-view-change'));
   }
 
   setAtlasTheme(theme) {
@@ -1000,6 +1009,7 @@ export class UI {
     if (control && control.value !== selected) control.value = selected;
     if (previous !== selected) this.map.setPerspective?.(selected);
     this.renderRegionalPanel(true);
+    window.dispatchEvent(new Event('urbanflow:atlas-perspective-change'));
     return selected;
   }
 
@@ -1043,20 +1053,23 @@ export class UI {
     document.documentElement.dataset.atlasPerspective = perspective;
     if (this.map.perspective !== perspective) this.map.setPerspective?.(perspective);
     const nav = $('#atlasViewNav');
+    const rail = $('#atlasCityToolRail');
+    const buttonMarkup = (view, railButton = false) => `<button type="button" data-action="${railButton ? 'atlas-rail-view' : 'atlas-view'}" data-view="${view.id}" aria-pressed="false" title="${view.description}" aria-label="${view.label}">${ATLAS_VIEW_ICONS[view.id] || ''}<span>${view.label}</span></button>`;
     const navNeedsBuild = nav.children.length !== ATLAS_VIEWS.length
       || ATLAS_VIEWS.some((view, index) => nav.children[index]?.dataset.view !== view.id);
-    if (navNeedsBuild) {
-      this.setHtml('atlasViewNav', ATLAS_VIEWS.map(view => `<button type="button" data-action="atlas-view" data-view="${view.id}" aria-pressed="false" title="${view.description}">${view.label}</button>`).join(''));
-    }
+    if (navNeedsBuild) this.setHtml('atlasViewNav', ATLAS_VIEWS.map(view => buttonMarkup(view)).join(''));
+    const railNeedsBuild = rail.children.length !== ATLAS_VIEWS.length
+      || ATLAS_VIEWS.some((view, index) => rail.children[index]?.dataset.view !== view.id);
+    if (railNeedsBuild) rail.innerHTML = ATLAS_VIEWS.map(view => buttonMarkup(view, true)).join('');
     document.documentElement.dataset.atlasView = active;
     const selected = ATLAS_VIEWS.find(view => view.id === active) || ATLAS_VIEWS[0];
     const index = ATLAS_VIEWS.indexOf(selected) + 1;
     if (this.activeWorkspaceView !== active) {
-      nav.querySelectorAll('[data-action="atlas-view"]').forEach(button => {
+      [[nav, 'atlas-view'], [rail, 'atlas-rail-view']].forEach(([container, action]) => container.querySelectorAll(`[data-action="${action}"]`).forEach(button => {
         const selectedView = button.dataset.view === active;
         button.classList.toggle('active', selectedView);
         button.setAttribute('aria-pressed', String(selectedView));
-      });
+      }));
       this.setText('atlasWorkspaceEyebrow', selected.eyebrow);
       this.setText('atlasWorkspaceTitle', selected.title);
       this.setText('atlasWorkspaceDescription', selected.description);

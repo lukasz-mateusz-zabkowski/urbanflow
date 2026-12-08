@@ -212,6 +212,7 @@ export class GameMap {
       if (!container) throw new Error('Brak kontenera Atlas Vector.');
       const center = this.renderer.toLatLng({ x: this.element.clientWidth / 2, y: this.element.clientHeight / 2 });
       this.wrapper?.classList.add('is-vector-preview');
+      document.documentElement.classList.add('atlas-city-vector-mode');
       container.setAttribute('aria-hidden', 'false');
       adapter.initialize(container, { center: [center.lng, center.lat], zoom: Math.max(12, Math.min(15, this.renderer.getZoom())) });
       this.mapLibreAdapter = adapter;
@@ -223,6 +224,7 @@ export class GameMap {
     } catch (error) {
       adapter.dispose?.(); this.mapLibreAdapter = null; this.mapLibrePreviewActive = false;
       this.wrapper?.classList.remove('is-vector-preview');
+      document.documentElement.classList.remove('atlas-city-vector-mode');
       document.getElementById('atlasVectorMap')?.setAttribute('aria-hidden', 'true');
       this.renderer.setLayerVisible('osm-world', true);
       throw error;
@@ -234,6 +236,7 @@ export class GameMap {
     const camera = this.mapLibreAdapter?.getCamera?.();
     this.mapLibreAdapter?.dispose?.(); this.mapLibreAdapter = null; this.mapLibrePreviewActive = false;
     this.wrapper?.classList.remove('is-vector-preview');
+    document.documentElement.classList.remove('atlas-city-vector-mode');
     const container = document.getElementById('atlasVectorMap'); container?.setAttribute('aria-hidden', 'true');
     this.renderer.setLayerVisible('osm-world', true);
     if (camera?.center?.every(Number.isFinite)) this.renderer.setView(camera.center, camera.zoom, { animate: false });
