@@ -15,7 +15,7 @@ import {
 test('versioned local Krakow PMTiles payload matches its manifest checksum and licensing metadata', async () => {
   const packageInfo = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const lockInfo = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
-  assert.equal(packageInfo.version, '2.10.2-alpha');
+  assert.equal(packageInfo.version, '2.10.3-alpha');
   assert.equal(lockInfo.packages[''].version, packageInfo.version);
   const manifest = JSON.parse(await readFile(new URL('../public/data/atlas-city/manifest.json', import.meta.url), 'utf8'));
   const tileArchive = await readFile(new URL('../public/data/atlas-city/krakow-shortbread.pmtiles', import.meta.url));
@@ -26,6 +26,13 @@ test('versioned local Krakow PMTiles payload matches its manifest checksum and l
   assert.equal(manifest.format, 'PMTiles v3, Shortbread vector tile schema 1.0');
   assert.ok(manifest.attribution.includes('OpenStreetMap contributors'));
   assert.ok(manifest.license.includes('ODbL'));
+});
+
+test('2.10.3 invalidates cached application and renderer bundle URLs', async () => {
+  const main = await readFile(new URL('../public/js/main.js', import.meta.url), 'utf8');
+  const index = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.match(main, /atlas-maplibre\.js\?v=2103/);
+  assert.match(index, /main\.js\?v=31/);
 });
 
 test('Atlas City style uses local OSM geometry, differentiated illustrative building forms, and source-independent heritage references', async () => {
@@ -58,6 +65,100 @@ test('Atlas City style uses local OSM geometry, differentiated illustrative buil
   assert.equal(protectedSites.metadata.legalBoundaryClaim, false);
   assert.deepEqual(protectedSites.features.map(feature => feature.properties.reference), ['Zamek Wawel', 'Stare Miasto']);
   assert.ok(protectedSites.features.every(feature => feature.geometry.type === 'Point' && feature.properties.boundary === false));
+});
+
+test('illustrative building massing follows footprint scale instead of a location hash', () => {
+  const square = (west, width) => ({ type: 'Polygon', coordinates: [[[west, 50], [west + width, 50], [west + width, 50 + width], [west, 50 + width], [west, 50]]] });
+  const smallA = square(19.9, 0.00002);
+  const smallB = square(19.91, 0.00002);
+  const large = square(19.9, 0.0002);
+  assert.equal(atlasBuildingIllustrativeHeight(smallA), atlasBuildingIllustrativeHeight(smallB), 'equal footprint dimensions use the same illustrative height tier irrespective of coordinates');
+  assert.ok(atlasBuildingIllustrativeHeight(large) > atlasBuildingIllustrativeHeight(smallA), 'larger real footprints receive a taller illustrative tier');
+});
+
+test('Atlas City installs a repeatable green canopy pattern only over OSM green-space polygons', () => {
+  const calls = [];
+  const map = {
+    addImage: (...args) => calls.push(['image', ...args]),
+    addLayer: (...args) => calls.push(['layer', ...args]),
+    addSource: () => {}, getSource: () => ({ setData() {} }),
+    on: () => {}, off: () => {}, addControl: () => {}, remove: () => {},
+    getCenter: () => ({ lng: 19.94, lat: 50.06 }), getZoom: () => 15, resize: () => {}, setStyle: () => {}, flyTo: () => {}, fitBounds: () => {},
+    getCanvas: () => ({ addEventListener: () => {}, removeEventListener: () => {} }), querySourceFeatures: () => []
+  };
+  const maplibregl = { Map: class { constructor() { return map; } }, NavigationControl: class {}, addProtocol: () => {}, getVersion: () => '6.20.0', Marker: class { setLngLat() { return this; } addTo() { return this; } remove() {} } };
+  const adapter = new MapLibreAtlasCityAdapter({ maplibre: maplibregl, pmtilesUrl: 'http://localhost/data/test.pmtiles' });
+  adapter.initialize({}, {});
+  adapter.onLoad();
+  const canopyImage = calls.find(call => call[0] === 'image' && call[1] === 'atlas-green-canopy');
+  const canopyLayer = calls.find(call => call[0] === 'layer' && call[1]?.id === 'osm-land-canopy');
+  assert.ok(canopyImage, 'the renderer registers a small repeatable texture without adding DOM tree markers');
+  assert.equal(canopyImage[2].width, 48);
+  assert.equal(canopyImage[2].height, 48);
+  assert.equal(canopyImage[2].data.length, 48 * 48 * 4);
+  assert.ok(canopyLayer, 'the patterned overlay uses the real OSM land source');
+  assert.equal(canopyLayer[1].source, 'osm');
+  assert.equal(canopyLayer[1]['source-layer'], 'land');
+  assert.ok(JSON.stringify(canopyLayer[1].filter).includes('park'));
+  assert.equal(canopyLayer[2], 'osm-water');
+  adapter.dispose();
+});
+
+test('building geometry scan is skipped below detail zoom and clears cached detail once', () => {
+  let queries = 0, updates = 0;
+  let zoom = 13;
+  const map = {
+    getBounds: () => ({ toArray: () => [[19.92, 50.04], [19.96, 50.08]] }), getZoom: () => zoom,
+    querySourceFeatures: () => { queries++; return [{ geometry: { type: 'Polygon', coordinates: [[[19.9, 50], [19.91, 50], [19.91, 50.01], [19.9, 50]]] } }]; },
+    getSource: () => ({ setData: () => updates++ })
+  };
+  const adapter = Object.create(MapLibreAtlasCityAdapter.prototype);
+  Object.assign(adapter, { map, loaded: true, disposed: false, lastBuildingsViewportKey: null, lastBuildingsFeatureKeys: new Set(),
+    buildingJobToken: 0,
+    buildingRefreshStats: { viewportCacheHits: 0, lowZoomSkips: 0, sourceQueries: 0, rawFeatures: 0, duplicateFeatures: 0, geometryProcessed: 0, visibleFeatures: 0, sourceUpdates: 0, lastDurationMs: 0 } });
+  assert.equal(adapter.refreshAtlasBuildings(), false);
+  assert.equal(adapter.refreshAtlasBuildings(), false);
+  assert.equal(queries, 0);
+  assert.equal(adapter.buildingRefreshStats.lowZoomSkips, 1);
+  zoom = 16;
+  map.getBounds = () => ({ toArray: () => [[19.921, 50.041], [19.961, 50.081]] });
+  assert.equal(adapter.refreshAtlasBuildings(), true);
+  assert.equal(queries, 1);
+  assert.equal(updates, 1);
+  zoom = 13;
+  map.getBounds = () => ({ toArray: () => [[19.922, 50.042], [19.962, 50.082]] });
+  assert.equal(adapter.refreshAtlasBuildings(), false);
+  assert.equal(updates, 2, 'detail features are cleared once when leaving close zoom');
+});
+
+test('vector Atlas City inspector prioritizes selected line details and preserves a usable map viewport', async () => {
+  const css = await readFile(new URL('../public/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /atlas-city-vector-mode[^\n]*network-section/);
+  assert.match(css, /atlas-city-vector-mode[^\n]*lineDetail/);
+  assert.match(css, /atlas-city-vector-mode[^\n]*grid-template-columns/);
+});
+
+test('vehicle-only refreshes do not reparse or resend static route geometry', () => {
+  let staticUpdates = 0;
+  const source = { setData: () => staticUpdates++ };
+  const adapter = Object.create(MapLibreAtlasCityAdapter.prototype);
+  Object.assign(adapter, {
+    loaded: true, disposed: false, map: { getSource: id => id === 'urbanflow-transit' ? source : null },
+    pendingTransit: { type: 'FeatureCollection', features: [] }, vehicleMarkers: new Map(),
+    syncVehicleMarkers: () => {}
+  });
+  const snapshot = {
+    lines: [{ id: 'L1', color: '#f60', type: 'bus', signature: 'route-v1', coordinates: [[50, 19], [50.01, 19.01]] }],
+    stops: [{ id: 'S1', lineId: 'L1', position: [50, 19], color: '#f60' }],
+    vehicles: [{ id: 'V1', lineId: 'L1', position: [50.001, 19.001], transportType: 'bus' }]
+  };
+  adapter.updateTransit(snapshot);
+  assert.equal(staticUpdates, 1, 'initial static route and stop data is painted');
+  adapter.updateTransit({ ...snapshot, vehicles: [{ ...snapshot.vehicles[0], position: [50.002, 19.002] }] });
+  assert.equal(staticUpdates, 1, 'moving vehicles update DOM markers without sending route geometry again');
+  assert.ok(adapter.pendingTransit.features.some(feature => feature.id === 'vehicle:V1'), 'the gameplay proof snapshot still reflects the live vehicle');
+  adapter.updateTransit({ ...snapshot, lines: [{ ...snapshot.lines[0], selected: true }] });
+  assert.equal(staticUpdates, 2, 'selection changes update the route styling source');
 });
 
 test('Atlas building rendering reuses unchanged viewport data and avoids redundant OSM scans and source updates', async () => {
@@ -102,6 +203,7 @@ test('Atlas building cache does not truncate visible features above the former 1
     querySourceFeatures: () => features, getSource: () => ({ setData: data => calls.push(data) }) };
   const adapter = Object.create(MapLibreAtlasCityAdapter.prototype);
   Object.assign(adapter, { map, loaded: true, disposed: false, lastBuildingsViewportKey: null, lastBuildingsFeatureSignature: null,
+    buildingJobToken: 0,
     buildingRefreshStats: { viewportCacheHits: 0, sourceQueries: 0, rawFeatures: 0, duplicateFeatures: 0, geometryProcessed: 0, visibleFeatures: 0, sourceUpdates: 0, lastDurationMs: 0 } });
   assert.equal(adapter.refreshAtlasBuildings(), true);
   assert.equal(adapter.visibleBuildingCount, 12005);
@@ -160,6 +262,25 @@ test('MapLibre transit snapshots are throttled during frequent simulation render
   assert.equal(updates.length, 2);
 });
 
+test('live map snapshot keeps a stable static signature while vehicle positions animate', () => {
+  const gameMap = Object.create(GameMap.prototype);
+  let vehiclePosition = { lat: 50.06, lng: 19.94 };
+  const line = { id: 'L1', type: 'bus', stops: ['S1', 'S2'], routingUnavailable: false };
+  Object.assign(gameMap, {
+    currentGameState: { lines: [line], selectedNodes: [] }, selectedLineId: 'L1',
+    lines: new Map([['L1', { line, signature: 'route-v1', color: '#f60', display: { roads: [[[50.06, 19.94], [50.07, 19.95]]] } }]]),
+    currentPoints: [{ id: 'S1', type: 'stop', lat: 50.06, lng: 19.94 }, { id: 'S2', type: 'stop', lat: 50.07, lng: 19.95 }],
+    vehicles: new Map([['V1', { record: { line }, index: 0, marker: { getLatLng: () => vehiclePosition } }]])
+  });
+  const first = gameMap.mapLibreTransitSnapshot();
+  vehiclePosition = { lat: 50.061, lng: 19.941 };
+  const moved = gameMap.mapLibreTransitSnapshot();
+  assert.equal(first.staticSignature, moved.staticSignature);
+  assert.notDeepEqual(first.vehicles[0].position, moved.vehicles[0].position);
+  gameMap.lines.get('L1').signature = 'route-v2';
+  assert.notEqual(gameMap.mapLibreTransitSnapshot().staticSignature, first.staticSignature);
+});
+
 test('adapter registers the local PMTiles protocol and updates transit without mutating campaign state', async () => {
   const calls = [];
   const sources = new Map();
@@ -201,7 +322,7 @@ test('adapter registers the local PMTiles protocol and updates transit without m
   assert.ok(calls.some(call => call[0] === 'protocol' && call[1] === 'pmtiles'));
   assert.equal(calls.find(call => call[0] === 'construct')[1].style.sources.osm.type, 'vector');
   assert.equal(handlers.has('load:'), true);
-  assert.equal(sources.get('urbanflow-transit').data.features.length, 1);
+  assert.equal(sources.get('urbanflow-transit').spec.data.features.length, 1);
   assert.deepEqual(campaign, before);
   adapter.dispose();
   assert.ok(calls.some(call => call[0] === 'remove'));

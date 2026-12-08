@@ -223,7 +223,7 @@ if (rendererDevTools && rendererToggle && rendererStatus) {
     rendererToggle.disabled = true;
     rendererStatus.textContent = 'Ładowanie lokalnego wektorowego podkładu Krakowa…';
     try {
-      const { MapLibreAtlasCityAdapter } = await import('/vendor/atlas-maplibre.js?v=620');
+      const { MapLibreAtlasCityAdapter } = await import('/vendor/atlas-maplibre.js?v=2103');
       const adapter = new MapLibreAtlasCityAdapter({
         pmtilesUrl: new URL('/data/atlas-city/krakow-shortbread.pmtiles', location.origin).href,
         onLineSelect: id => { ui.selectedLineId = id; gameMap.highlightLine(id); ui.renderNetwork(); ui.openPanel(); },

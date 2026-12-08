@@ -1,6 +1,6 @@
 {
   "name": "urbanflow",
-  "version": "2.10.2-alpha",
+  "version": "2.10.3-alpha",
   "private": true,
   "type": "module",
   "description": "Lekka przeglądarkowa strategia transportowa oparta o prawdziwą geografię miast.",
@@ -11,6 +11,7 @@
     "test:browser": "playwright test",
     "alpha-test": "node scripts/alpha-playtest.mjs",
     "benchmark:atlas": "node scripts/benchmark-atlas-ui.mjs",
+    "benchmark:atlas-visual": "node scripts/benchmark-atlas-visual.mjs",
     "benchmark:operations": "node scripts/benchmark-operations.mjs",
     "benchmark:finance": "node --expose-gc scripts/benchmark-finance.mjs",
     "benchmark:living-city": "node scripts/benchmark-living-city.mjs",

@@ -163,3 +163,26 @@ html.atlas-city-vector-mode .game .place-profile a{color:#8ed6d0}
 .atlas-city-tool-rail{position:absolute;z-index:720;left:14px;top:50%;transform:translateY(-50%);display:grid;gap:6px;width:68px;padding:8px;border:1px solid #41645b;border-radius:15px;background:#103331ed;box-shadow:0 8px 26px #061b1b66;backdrop-filter:blur(8px)}.atlas-city-tool-rail[hidden]{display:none}.atlas-city-tool-rail button{display:grid;justify-items:center;align-content:center;gap:4px;min-width:0;min-height:54px;padding:6px 3px;border:1px solid transparent;border-radius:9px;background:transparent;color:#bfd0c8;font-family:inherit;font-size:.56rem;font-weight:650;line-height:1.1;cursor:pointer}.atlas-city-tool-rail button svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.atlas-city-tool-rail button span{text-align:center}.atlas-city-tool-rail button:hover,.atlas-city-tool-rail button:focus-visible{border-color:#5d8177;color:#fff4d8;outline:none}.atlas-city-tool-rail button[aria-pressed=true]{border-color:#f5df9b;background:#e5c76f;color:#123d38;box-shadow:0 3px 12px #071c1c44}.atlas-city-tool-rail button[aria-pressed=true] svg{stroke:#123d38}
 @media(max-width:760px){.atlas-city-tool-rail{top:auto;bottom:76px;left:8px;right:8px;transform:none;width:auto;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:5px;border-radius:13px}.atlas-city-tool-rail button{min-height:48px;gap:2px;padding:4px 1px;font-size:.5rem}.atlas-city-tool-rail button svg{width:19px;height:19px}}
 @media(prefers-reduced-motion:reduce){.atlas-city-tool-rail button{transition:none!important;animation:none!important}}
+
+/* Atlas City: keep the live map dominant and surface the selected line first. */
+@media(min-width:761px){
+  html.atlas-city-vector-mode .game #playfield{grid-template-columns:minmax(0,1fr) min(360px,var(--panel-width,370px))}
+  html.atlas-city-vector-mode .game .network-section{display:flex;flex-direction:column}
+  html.atlas-city-vector-mode .game .network-section>.section-title{order:0}
+  html.atlas-city-vector-mode .game .network-section>#lineDetail{order:1}
+  html.atlas-city-vector-mode .game .network-section>.network-summary{order:2}
+  html.atlas-city-vector-mode .game .network-section>.line-tools{order:3}
+  html.atlas-city-vector-mode .game .network-section>#lineList{order:4}
+}
+html.atlas-city-vector-mode .game #lineDetail:not(.is-hidden){padding:12px;border:1px solid #41645b;border-radius:12px;background:linear-gradient(145deg,#173f3d,#123633);box-shadow:0 8px 22px #071c1c38}
+html.atlas-city-vector-mode .game #lineDetail .detail-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+html.atlas-city-vector-mode .game #lineDetail .detail-route{color:#c3d6cc}
+html.atlas-city-vector-mode .game #lineDetail .detail-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+html.atlas-city-vector-mode .game #lineDetail .detail-stats>div{padding:7px 8px;border:1px solid #355e57;border-radius:8px;background:#10333188}
+html.atlas-city-vector-mode .game #lineDetail .detail-stats dt{color:#a9c1b6}
+html.atlas-city-vector-mode .game #lineList .line-item.selected{border-color:#e5c76f;box-shadow:inset 3px 0 #e5c76f}
+@media(max-width:760px){html.atlas-city-vector-mode .game #lineDetail:not(.is-hidden){max-height:42dvh;overflow:auto}}
+.atlas-osm-heritage-label{display:flex;align-items:center;gap:5px}
+.atlas-osm-label-icon{display:inline-grid;place-items:center;flex:none;width:15px;height:15px;border-radius:50%;background:#a75f36;color:#fff4d8;font:800 9px/1 system-ui,sans-serif}
+.atlas-osm-heritage-label[data-osm-kind="worship"] .atlas-osm-label-icon{background:#687e5a}
+.atlas-osm-label-name{display:inline-block}

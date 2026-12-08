@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const output = join(process.cwd(), 'artifacts', 'alpha-2.10.2-city-visual-integration');
+const output = join(process.cwd(), 'artifacts', 'alpha-2.10.3-visual-fidelity');
 const baseUrl = `http://127.0.0.1:${process.env.UF_TEST_PORT || '3140'}`;
 const fixtureTile = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#e9eee4"/></svg>';
 
@@ -100,6 +100,7 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
   }));
   expect(cityChrome).toEqual({ rootClass: true, statusbar: 'rgb(16, 51, 49)', panel: 'rgb(16, 51, 49)' });
   await page.waitForFunction(() => window.__urbanflowAtlasVector?.loaded, null, { timeout: 20000 });
+  await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector?.map?.getLayer('osm-land-canopy')?.id || '')).toBe('osm-land-canopy');
   await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector?.pendingTransit.features.some(feature => feature.properties.featureType === 'line'))).toBe(true);
 
   const realFeature = await page.evaluate(lineId => {
@@ -113,6 +114,18 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
   expect(realFeature.feature.properties.id).toBe(campaignLine.id);
   expect(realFeature.feature.geometry.coordinates).toEqual(realFeature.stateCoordinates);
   expect(realFeature.feature.geometry.coordinates.length).toBeGreaterThan(2);
+  expect(realFeature.feature.properties.selected).toBe(true);
+  await page.evaluate(() => window.__urbanflowAtlasVector.map.jumpTo({ center: [19.9372, 50.0614], zoom: 15.4, pitch: 36, bearing: -8 }));
+  await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector?.visibleBuildingCount || 0)).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector.map.queryRenderedFeatures({ layers: ['osm-land-canopy'] }).length)).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector.map.queryRenderedFeatures({ layers: ['atlas-buildings-ground'] }).length)).toBeGreaterThan(0);
+  const cityDataEvidence = await page.evaluate(() => ({
+    greenSpaceFeatures: window.__urbanflowAtlasVector.map.queryRenderedFeatures({ layers: ['osm-land-canopy'] }).length,
+    illustrativeBuildings: window.__urbanflowAtlasVector.map.queryRenderedFeatures({ layers: ['atlas-buildings-ground'] }).length,
+    buildingRefreshStats: window.__urbanflowAtlasVector.buildingRefreshStats
+  }));
+  expect(cityDataEvidence.greenSpaceFeatures).toBeGreaterThan(0);
+  expect(cityDataEvidence.illustrativeBuildings).toBeGreaterThan(0);
 
   await page.locator('#pauseButton').click();
   await page.locator('#speedButton').click();
@@ -158,6 +171,11 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
     expect(marker.display).not.toBe('none');
   }
   await expect(page.locator('.atlas-vector-vehicle').first()).toBeVisible();
+  await page.setViewportSize({ width: 1672, height: 941 });
+  await page.evaluate(() => window.__urbanflowAtlasVector.resize());
+  await page.evaluate(() => window.__urbanflowAtlasVector.map.jumpTo({ center: [19.9372, 50.0614], zoom: 14.5, pitch: 32, bearing: -8 }));
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(output, 'actual-atlas-city-overview-1672x941.png'), animations: 'disabled' });
   const performanceEvidence = await page.evaluate(async () => {
     const startedAt = performance.now();
     const intervals = [];
@@ -204,6 +222,8 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
     selectedStopIds,
     routeCoordinateCount: realFeature.feature.geometry.coordinates.length,
     geometryMatchesSavedCampaign: true,
+    selectedRouteMatchesLineInspector: true,
+    localOsmCityData: cityDataEvidence,
     elapsedMinutes: liveEvidence.elapsedMinutes,
     performance: performanceEvidence,
     liveVehicleIds: liveEvidence.vehicleFeatures.map(feature => feature.id),
@@ -214,8 +234,23 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
   const lineRow = page.locator('#lineList .line-item').first();
   if ((await lineRow.getAttribute('aria-expanded')) !== 'true') await lineRow.click();
   await expect(page.locator('#lineDetail')).toBeVisible();
-  await page.locator('#lineDetail').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(output, 'actual-krakow-campaign-selected-line-1366x768.png'), animations: 'disabled' });
+  await page.locator('.build-panel').evaluate(element => { element.scrollTop = 0; });
+  await expect(page.locator('#lineList .line-item.selected')).toHaveAttribute('data-line', campaignLine.id);
+  await expect(page.locator('#lineDetail [data-action="edit-line"]')).toHaveAttribute('data-line', campaignLine.id);
+  const selectedLineLayout = await page.evaluate(() => ({
+    inspectorTop: document.querySelector('#lineDetail').getBoundingClientRect().top,
+    listTop: document.querySelector('#lineList').getBoundingClientRect().top,
+    panelWidth: document.querySelector('.build-panel').getBoundingClientRect().width,
+    mapWidth: document.querySelector('#map').getBoundingClientRect().width
+  }));
+  expect(selectedLineLayout.inspectorTop).toBeLessThan(selectedLineLayout.listTop);
+  expect(selectedLineLayout.panelWidth).toBeLessThanOrEqual(360);
+  expect(selectedLineLayout.mapWidth).toBeGreaterThan(900);
+  await page.setViewportSize({ width: 1672, height: 941 });
+  await page.evaluate(() => window.__urbanflowAtlasVector.resize());
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(output, 'actual-krakow-campaign-selected-line-1672x941.png'), animations: 'disabled' });
+  await page.screenshot({ path: join(output, 'actual-atlas-city-gameplay-1672x941.png'), animations: 'disabled' });
   await page.evaluate(lineId => {
     const adapter = window.__urbanflowAtlasVector;
     const line = JSON.parse(localStorage.getItem('urbanflow.krakow.v2')).state.lines.find(item => item.id === lineId);
@@ -223,16 +258,21 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
     adapter.map.jumpTo({ center: [point[1], point[0]], zoom: 16.2, pitch: 42, bearing: -8 });
   }, campaignLine.id);
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: join(output, 'actual-krakow-campaign-route-detail-1366x768.png'), animations: 'disabled' });
+  await page.screenshot({ path: join(output, 'actual-krakow-campaign-route-detail-1672x941.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => window.__urbanflowAtlasVector.resize());
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(output, 'actual-krakow-campaign-bus-atlas-vector-mobile-390x844.png'), animations: 'disabled' });
   await page.evaluate(() => window.__urbanflowAtlasVector.map.jumpTo({ center: [19.9347031, 50.0537945], zoom: 16 }));
   await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector?.visibleBuildingCount || 0)).toBeGreaterThan(0);
   await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector?.protectedMarkers?.size || 0)).toBe(2);
-  const wawelLabels = await page.locator('.atlas-protected-anchor__label,.atlas-osm-heritage-label').allTextContents();
+  const wawelLabels = await page.locator('.atlas-protected-anchor__label,.atlas-osm-heritage-label .atlas-osm-label-name').allTextContents();
   expect(wawelLabels.filter(label => label.trim() === 'Zamek Wawel')).toHaveLength(1);
+  await expect(page.locator('.atlas-protected-anchor[data-osm-kind="castle"] .atlas-protected-anchor__mark')).toBeVisible();
   await page.screenshot({ path: join(output, 'actual-krakow-wawel-old-town-390x844.png'), animations: 'disabled' });
+  await page.evaluate(() => window.__urbanflowAtlasVector.map.jumpTo({ center: [19.9372, 50.0614], zoom: 14.5, pitch: 30, bearing: -8 }));
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: join(output, 'actual-krakow-green-river-city-390x844.png'), animations: 'disabled' });
   const cityProof = await page.evaluate(() => ({
     visibleOsmBuildingFootprints: window.__urbanflowAtlasVector.visibleBuildingCount,
     protectedReferenceAnchors: window.__urbanflowAtlasVector.protectedMarkers.size,

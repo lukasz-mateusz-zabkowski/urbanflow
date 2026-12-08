@@ -250,7 +250,7 @@ export class GameMap {
     const served = new Set(state.lines.flatMap(line => line.stops || []));
     const selected = new Set(state.selectedNodes || []);
     const lines = [...this.lines.values()].filter(record => record.line && !record.line.routingUnavailable)
-      .map(record => ({ id: record.line.id, type: record.line.type, color: record.color, selected: this.selectedLineId === record.line.id,
+      .map(record => ({ id: record.line.id, type: record.line.type, color: record.color, signature: record.signature, selected: this.selectedLineId === record.line.id,
         segments: record.display?.roads || [] }));
     const stops = (this.currentPoints || []).filter(point => point.type === 'stop' && (served.has(point.id) || selected.has(point.id)))
       .slice(0, 180).map(point => ({ id: point.id, position: [point.lat, point.lng], lineId: state.lines.find(line => line.stops?.includes(point.id))?.id,
@@ -262,7 +262,8 @@ export class GameMap {
           selected: this.selectedLineId === vehicle.record.line.id, heading: vehicle.headingDegrees ?? 0, position: [position.lat, position.lng] }]
         : [];
     });
-    return { lines, stops, vehicles };
+    const staticSignature = `${lines.map(line => `${line.id}:${line.signature}:${line.selected ? 1 : 0}:${line.color}`).join('|')}#${stops.map(stop => `${stop.id}:${stop.position[0]}:${stop.position[1]}:${stop.lineId || ''}`).join('|')}`;
+    return { lines, stops, vehicles, staticSignature };
   }
 
   syncMapLibrePreview(now = performance.now(), force = false) {
