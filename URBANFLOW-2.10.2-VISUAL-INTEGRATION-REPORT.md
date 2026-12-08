@@ -9,7 +9,7 @@
 - Baza: `510aac8730f7be56da888a4a9f96696c970fedd8` (2.10.1 art direction).
 - Gałąź: `feature/alpha-2.10.2-city-visual-integration`.
 - Wersja aplikacji: `2.10.2-alpha`.
-- Końcowy SHA: zostanie uzupełniony po commicie i pushu.
+- Końcowy SHA: `557ae5dcfe913c7c4f44c27c050181b14c04083f`.
 - OSM: lokalny, wersjonowany PMTiles Shortbread, 18,880,481 bajtów; OSM replication `2026-11-28`, ekstrakt BBBike `2026-11-29`, bbox `[19.756,49.963,20.156,50.136]`, SHA-256 `8f399704a7a9b2e85d76f84b85d3b888a9095086a5d1831f38aae76e1462aa8e`.
 
 MapLibre rysuje dane z tego ekstraktu, a Leaflet pozostaje działającym mechanizmem powrotu. Obrysy budynków są rzeczywistą geometrią OSM. Krótkie ekstruzje i pastelowe warianty są ilustracyjne, ponieważ Shortbread w tym ekstrakcie nie zawiera pomiarów wysokości. Dwie oznaczone lokalizacje dziedzictwa są punktami odniesienia, nie granicami prawnymi ani kompletnym rejestrem zabytków. Dane źródłowe OSM nie są modyfikowane.
@@ -94,4 +94,6 @@ Właściciel powinien ocenić side-by-side REF-01/05. Kolejna implementacja powi
 
 ## GitHub Actions
 
-Workflow dla dokładnego końcowego SHA: oczekuje na push gałęzi; URL i wynik zostaną dopisane po zakończeniu CI.
+Workflow push #156 dla dokładnego SHA `557ae5dcfe913c7c4f44c27c050181b14c04083f`: [Tests](https://github.com/lukasz-mateusz-zabkowski/urbanflow/actions/runs/48053279635) — **SUCCESS, 6/6** (`test (18)`, `test (20)`, `test (22)`, `browser-test`, `security-audit`, `container-health`).
+
+Raport uzupełniono po zakończeniu CI. Ten dokument-only commit wymaga własnego workflow; nie traktuję wcześniejszego wyniku jako walidacji nowego SHA.
