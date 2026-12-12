@@ -1,6 +1,6 @@
 {
   "name": "urbanflow",
-  "version": "2.10.4-alpha",
+  "version": "2.10.5-alpha",
   "private": true,
   "type": "module",
   "description": "Lekka przeglądarkowa strategia transportowa oparta o prawdziwą geografię miast.",

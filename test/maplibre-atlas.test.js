@@ -17,7 +17,7 @@ import {
 test('versioned local Krakow PMTiles payload matches its manifest checksum and licensing metadata', async () => {
   const packageInfo = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const lockInfo = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
-  assert.equal(packageInfo.version, '2.10.4-alpha');
+  assert.equal(packageInfo.version, '2.10.5-alpha');
   assert.equal(lockInfo.packages[''].version, packageInfo.version);
   const manifest = JSON.parse(await readFile(new URL('../public/data/atlas-city/manifest.json', import.meta.url), 'utf8'));
   const tileArchive = await readFile(new URL('../public/data/atlas-city/krakow-shortbread.pmtiles', import.meta.url));
@@ -30,11 +30,131 @@ test('versioned local Krakow PMTiles payload matches its manifest checksum and l
   assert.ok(manifest.license.includes('ODbL'));
 });
 
-test('2.10.4 invalidates cached application and renderer bundle URLs', async () => {
+test('switching workspace and Regional perspective keeps the active vector renderer and routes camera changes to it', () => {
+  const calls = [];
+  const adapter = { setWorkspace: workspace => calls.push(['workspace', workspace]), fitLatLngBounds: (points, options) => calls.push(['bounds', points, options]), updateTransit() {} };
+  const gameMap = Object.create(GameMap.prototype);
+  Object.assign(gameMap, {
+    mapLibrePreviewActive: true, mapLibreAdapter: adapter, atlasWorkspace: 'transport', perspective: 'city',
+    wrapper: { dataset: {}, classList: { toggle() {} } },
+    element: { clientWidth: 1000 },
+    city: { center: [50.06, 19.94], zoom: 12, points: [{ id: 'satellite-a', type: 'satellite', lat: 50.05, lng: 19.94 }] },
+    currentPoints: null, currentGameState: null,
+    renderer: { fitBounds() { assert.fail('Leaflet camera must not be used while vector renderer is active'); } }
+  });
+  gameMap.setAtlasWorkspace('planning');
+  gameMap.setPerspective('regional');
+  assert.equal(gameMap.mapLibrePreviewActive, true, 'Planning and Regional must not silently return to Leaflet');
+  assert.deepEqual(calls, [
+    ['workspace', 'planning'],
+    ['bounds', [[50.06, 19.94], [50.05, 19.94]], { padding: [64, 64], maxZoom: 9 }]
+  ]);
+});
+
+test('MapLibre converts application latitude-longitude bounds to vector map longitude-latitude bounds', () => {
+  const calls = [];
+  const adapter = Object.create(MapLibreAtlasCityAdapter.prototype);
+  adapter.map = { fitBounds: (...args) => calls.push(args) };
+  adapter.fitLatLngBounds([[50.05, 19.94], [50.06, 19.96]], { padding: [64, 64], maxZoom: 9 });
+  assert.deepEqual(calls, [[[[19.94, 50.05], [19.96, 50.06]], { padding: [64, 64], maxZoom: 9 }]]);
+});
+
+test('vector analytics use current observed queues and keep demand estimates explicitly marked', () => {
+  const gameMap = Object.create(GameMap.prototype);
+  Object.assign(gameMap, {
+    analyticsMode: 'queues',
+    city: { points: [{ id: 'district-1', lat: 50, lng: 20 }] },
+    currentPoints: [{ id: 'district-1', lat: 50, lng: 20 }],
+    currentGameState: { elapsedMinutes: 0, calendar: {}, lines: [], passengers: { 'district-1': { waiting: 7 } } }
+  });
+  const queues = gameMap.mapLibreAnalyticsSnapshot();
+  assert.equal(queues.features.length, 1);
+  assert.deepEqual(queues.features[0].geometry.coordinates, [20, 50]);
+  assert.equal(queues.features[0].properties.value, 7);
+  assert.equal(queues.features[0].properties.observed, true);
+
+  gameMap.analyticsMode = 'demand';
+  gameMap.currentGameState.diagnostics = { generatedByPoint: { 'district-1': 2 } };
+  gameMap.currentGameState.cityEvolution = {};
+  gameMap.currentGameState.cityEvents = [];
+  const demand = gameMap.mapLibreAnalyticsSnapshot();
+  assert.equal(demand.features[0].properties.observed, false, 'latent-demand overlays are model estimates, not observed queues');
+});
+
+test('vector development, investment, and load overlays reference real campaign areas and route geometry', () => {
+  const point = { id: 'district-1', lat: 50, lng: 20, type: 'district' };
+  const line = { id: 'line-1', stops: ['a', 'b'], stats: { load: 0.8, balancePerHour: 12 } };
+  const gameMap = Object.create(GameMap.prototype);
+  Object.assign(gameMap, {
+    city: { points: [point] }, currentPoints: [point], analyticsMode: 'cityEvolution',
+    currentGameState: { elapsedMinutes: 0, calendar: {}, lines: [line], cityEvolution: { districts: { 'district-1': {
+      residentialAttractiveness: 70, economicAttractiveness: 40, residents: 300, jobs: 80
+    } } }, investments: { projects: [{ districtId: 'district-1', status: 'in-progress', type: 'housing', approvedAt: 0, completesAt: 100 }] } },
+    lines: new Map([['line-1', { display: { roads: [[[50, 20], [50.01, 20.01]]] } }]])
+  });
+  const development = gameMap.mapLibreAnalyticsSnapshot().features[0];
+  assert.equal(development.properties.targetId, 'district-1');
+  assert.equal(development.properties.residents, 300);
+  gameMap.analyticsMode = 'investments';
+  assert.equal(gameMap.mapLibreAnalyticsSnapshot().features[0].properties.targetType, 'investment');
+  gameMap.analyticsMode = 'load';
+  const load = gameMap.mapLibreAnalyticsSnapshot().features[0];
+  assert.deepEqual(load.geometry.coordinates, [[20, 50], [20.01, 50.01]]);
+  assert.equal(load.properties.load, 0.8);
+  assert.equal(load.properties.observed, true);
+});
+
+test('MapLibre updates the independent analytics source only when its data signature changes', () => {
+  const calls = [];
+  const adapter = Object.create(MapLibreAtlasCityAdapter.prototype);
+  adapter.loaded = true; adapter.disposed = false;
+  adapter.map = { getSource: () => ({ setData: data => calls.push(data) }) };
+  const features = [{ type: 'Feature', properties: { value: 1 }, geometry: { type: 'Point', coordinates: [20, 50] } }];
+  assert.equal(adapter.updateAnalytics(features, 'queues:1'), 1);
+  assert.equal(adapter.updateAnalytics(features, 'queues:1'), 1);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].features[0].properties.value, 1);
+});
+
+test('MapLibre Midnight changes vector paint and City restores the original map palette without resetting camera', () => {
+  const calls = [];
+  const adapter = Object.create(MapLibreAtlasCityAdapter.prototype);
+  adapter.pmtilesUrl = 'http://127.0.0.1:3106/data/atlas-city/krakow-shortbread.pmtiles';
+  adapter.fullStyle = buildAtlasCityStyle(adapter.pmtilesUrl);
+  adapter.loaded = true;
+  adapter.map = { setPaintProperty: (...args) => calls.push(args) };
+  assert.equal(adapter.setTheme('midnight'), 'midnight');
+  assert.equal(adapter.fullStyle.metadata['urbanflow:theme'], 'midnight');
+  assert.ok(calls.some(([layer, property, value]) => layer === 'atlas-background' && property === 'background-color' && value === '#102221'));
+  const darkCallCount = calls.length;
+  assert.equal(adapter.setTheme('city'), 'city');
+  const cityBackground = [...calls.slice(darkCallCount)].find(([layer, property]) => layer === 'atlas-background' && property === 'background-color');
+  assert.equal(cityBackground[2], '#f2efe2');
+  assert.equal(calls.some(([operation]) => operation === 'fitBounds'), false, 'theme changes must not reset camera');
+});
+
+test('Atlas City, Network and Midnight are distinct MapLibre style documents over the same OSM source', () => {
+  const url = 'http://127.0.0.1:3106/data/atlas-city/krakow-shortbread.pmtiles';
+  const city = buildAtlasCityStyle(url, 'city');
+  const network = buildAtlasCityStyle(url, 'network');
+  const midnight = buildAtlasCityStyle(url, 'midnight');
+  const paint = (style, id, key) => style.layers.find(layer => layer.id === id).paint[key];
+  assert.equal(city.metadata['urbanflow:theme'], 'city');
+  assert.equal(network.metadata['urbanflow:theme'], 'network');
+  assert.equal(midnight.metadata['urbanflow:theme'], 'midnight');
+  assert.equal(city.sources.osm.url, network.sources.osm.url);
+  assert.equal(city.sources.osm.url, midnight.sources.osm.url);
+  assert.notDeepEqual(paint(city, 'atlas-background', 'background-color'), paint(network, 'atlas-background', 'background-color'));
+  assert.notDeepEqual(paint(network, 'osm-water', 'fill-color'), paint(midnight, 'osm-water', 'fill-color'));
+  assert.deepEqual(paint(midnight, 'osm-land', 'fill-color'), '#1b3432');
+});
+
+test('2.10.5 invalidates cached application and renderer bundle URLs', async () => {
   const main = await readFile(new URL('../public/js/main.js', import.meta.url), 'utf8');
   const index = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-  assert.match(main, /atlas-maplibre\.js\?v=2104/);
-  assert.match(index, /main\.js\?v=32/);
+  assert.match(main, /atlas-maplibre\.js\?v=2105/);
+  assert.match(index, /main\.js\?v=34/);
+  assert.match(index, /styles\.css\?v=30/);
 });
 
 test('Krakow landmark register uses stable OSM-linked locations and original illustrated assets', async () => {
@@ -327,6 +447,24 @@ test('transit overlay snapshots preserve route order, map coordinates, and sourc
   assert.deepEqual(snapshot, before);
 });
 
+test('MapLibre planning snapshot includes unserved real stops and preserves preview road geometry', () => {
+  const gameMap = Object.create(GameMap.prototype);
+  Object.assign(gameMap, {
+    atlasWorkspace: 'planning', currentMapLibrePreview: { segments: [[[50.06, 19.94], [50.07, 19.95]]], access: [], color: '#cc3344' },
+    currentGameState: { lines: [], selectedNodes: [] }, selectedLineId: null,
+    lines: new Map(), vehicles: new Map(), currentPoints: [
+      { id: 'real-stop', name: 'Przystanek A', type: 'stop', lat: 50.06, lng: 19.94 }
+    ]
+  });
+  const snapshot = gameMap.mapLibreTransitSnapshot();
+  const collection = buildTransitFeatureCollection(snapshot);
+  assert.equal(snapshot.stops.length, 1);
+  assert.equal(snapshot.stops[0].id, 'real-stop');
+  const preview = collection.features.find(feature => feature.properties.featureType === 'preview');
+  assert.deepEqual(preview.geometry.coordinates, [[19.94, 50.06], [19.95, 50.07]]);
+  assert.equal(preview.properties.color, '#cc3344');
+});
+
 test('MapLibre transit snapshots are throttled during frequent simulation renders', () => {
   const updates = [];
   const map = Object.create(GameMap.prototype);
@@ -360,6 +498,25 @@ test('live map snapshot keeps a stable static signature while vehicle positions 
   assert.notDeepEqual(first.vehicles[0].position, moved.vehicles[0].position);
   gameMap.lines.get('L1').signature = 'route-v2';
   assert.notEqual(gameMap.mapLibreTransitSnapshot().staticSignature, first.staticSignature);
+});
+
+test('simulation frame updates MapLibre vehicle markers independently from static route data', () => {
+  const updates = [];
+  const line = { id: 'line-1', type: 'bus', ageMinutes: 0 };
+  const vehicle = { record: { line, metrics: { effectiveFrequency: 3, travelMinutes: 30, roundTripMinutes: 60 },
+    geometry: { coordinates: [[50, 19], [50.1, 19.1]], cumulativeKm: [0, 10], totalKm: 10 }, activeFleet: 2 },
+  index: 0, headingDegrees: 0, marker: { getLatLng: () => ({ lat: 50.03, lng: 19.03 }) }, heading: { style: { setProperty() {} } } };
+  const gameMap = Object.create(GameMap.prototype);
+  Object.assign(gameMap, {
+    state: { elapsedMinutes: 0, speed: 2 }, clockAnchor: 0, mapLibrePreviewActive: true,
+    mapLibreAdapter: { updateVehicles: vehicles => updates.push(vehicles) }, selectedLineId: 'line-1',
+    vehicles: new Map([['vehicle', vehicle]]), shouldAnimate: () => true,
+    renderer: { refreshGeometry() {} }
+  });
+  gameMap.drawVehicles(1000);
+  assert.equal(updates.length, 1);
+  assert.deepEqual(updates[0][0], { id: 'line-1:0', lineId: 'line-1', transportType: 'bus', selected: true,
+    heading: vehicle.headingDegrees, position: [50.03, 19.03] });
 });
 
 test('adapter registers the local PMTiles protocol and updates transit without mutating campaign state', async () => {

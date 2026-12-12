@@ -105,11 +105,14 @@ export class UI {
     this.activeWorkspaceLayout = null;
     this.activeWorkspaceView = null;
     this.analyticsModesSignature = '';
-    this.atlasPreferences = { view: 'transport', lineFilter: 'all', lineSort: 'load', perspective: 'city' };
+    this.atlasPreferences = { view: 'transport', lineFilter: 'all', lineSort: 'load', perspective: 'city', analyticsMode: 'off' };
     this.panelStorage = null;
     try { this.panelStorage = window.localStorage; this.atlasPreferences = loadAtlasPreferences(this.panelStorage); } catch { /* Preferences are optional. */ }
+    this.map.setAnalyticsMode?.(this.atlasPreferences.analyticsMode);
     const themeControl = $('#atlasThemeSelect');
-    if (themeControl) themeControl.value = loadAtlasTheme(this.panelStorage);
+    const theme = loadAtlasTheme(this.panelStorage);
+    if (themeControl) themeControl.value = theme;
+    this.map.setAtlasTheme?.(theme);
     const perspectiveControl = $('#atlasPerspectiveSelect');
     if (perspectiveControl) perspectiveControl.value = this.atlasPreferences.perspective;
     document.documentElement.dataset.atlasPerspective = this.atlasPreferences.perspective;
@@ -582,6 +585,7 @@ export class UI {
     }
     $('#mobilePanelButton').setAttribute('aria-expanded', 'true');
     $('#panelCollapseButton').setAttribute('aria-expanded', 'true'); $('#panelExpandButton').setAttribute('aria-expanded', 'true');
+    this.schedulePanelResizerPosition();
     this.map.invalidate?.();
   }
   closePanel() {
@@ -594,11 +598,34 @@ export class UI {
     const width = loadPanelWidth(this.panelStorage, window.innerWidth);
     $('#playfield').style.setProperty('--panel-width', `${width}px`);
     $('#panelResizer').setAttribute('aria-valuenow', String(width));
+    this.observePanelLayout();
+    this.schedulePanelResizerPosition();
+  }
+  observePanelLayout() {
+    if (this.panelLayoutObserver || typeof ResizeObserver !== 'function') return;
+    this.panelLayoutObserver = new ResizeObserver(() => this.schedulePanelResizerPosition());
+    this.panelLayoutObserver.observe($('#playfield'));
+    this.panelLayoutObserver.observe($('#buildPanel'));
+  }
+  schedulePanelResizerPosition() {
+    if (this.panelResizerPositionFrame) cancelAnimationFrame(this.panelResizerPositionFrame);
+    this.panelResizerPositionFrame = requestAnimationFrame(() => {
+      this.panelResizerPositionFrame = 0;
+      const field = $('#playfield'), panel = $('#buildPanel'), handle = $('#panelResizer');
+      if (!field || !panel || !handle) return;
+      const fieldRect = field.getBoundingClientRect(), panelRect = panel.getBoundingClientRect();
+      const center = panelRect.left - fieldRect.left;
+      if (Number.isFinite(center) && fieldRect.width > 0) {
+        handle.style.left = `${Math.round(center - handle.offsetWidth / 2)}px`;
+        handle.style.right = 'auto';
+      }
+    });
   }
   setPanelWidth(value, persist = true) {
     const width = persist ? savePanelWidth(this.panelStorage, value, window.innerWidth) : clampPanelWidth(value, window.innerWidth);
     $('#playfield').style.setProperty('--panel-width', `${width}px`);
     $('#panelResizer').setAttribute('aria-valuenow', String(width));
+    this.schedulePanelResizerPosition();
     this.map.invalidate?.();
     return width;
   }
@@ -606,9 +633,10 @@ export class UI {
     if (window.matchMedia('(max-width: 760px)').matches) { this.closePanel(); return; }
     $('#playfield').classList.add('panel-collapsed');
     $('#panelCollapseButton').setAttribute('aria-expanded', 'false'); $('#panelExpandButton').setAttribute('aria-expanded', 'false');
+    this.schedulePanelResizerPosition();
     this.map.invalidate?.();
   }
-  expandPanel() { $('#playfield').classList.remove('panel-collapsed'); $('#panelCollapseButton').setAttribute('aria-expanded', 'true'); $('#panelExpandButton').setAttribute('aria-expanded', 'true'); this.map.invalidate?.(); }
+  expandPanel() { $('#playfield').classList.remove('panel-collapsed'); $('#panelCollapseButton').setAttribute('aria-expanded', 'true'); $('#panelExpandButton').setAttribute('aria-expanded', 'true'); this.schedulePanelResizerPosition(); this.map.invalidate?.(); }
   selectPlace(id) {
     this.selectedPlaceId = id;
     this.renderPlaceProfile();
@@ -989,16 +1017,17 @@ export class UI {
   setAtlasView(view, { updateLayer = true } = {}) {
     const selected = ATLAS_VIEWS.find(item => item.id === view) || ATLAS_VIEWS[0];
     this.map.setAtlasWorkspace?.(selected.id);
-    this.atlasPreferences = saveAtlasPreferences({ ...this.atlasPreferences, view: selected.id }, this.panelStorage);
-    const changedLayer = updateLayer && this.game.state.analyticsMode !== selected.analyticsMode;
-    if (changedLayer) this.checkResult(this.game.setAnalyticsMode(selected.analyticsMode));
-    else this.render();
+    const analyticsMode = updateLayer ? selected.analyticsMode : this.atlasPreferences.analyticsMode;
+    this.atlasPreferences = saveAtlasPreferences({ ...this.atlasPreferences, view: selected.id, analyticsMode }, this.panelStorage);
+    this.map.setAnalyticsMode?.(analyticsMode);
+    this.render();
     window.dispatchEvent(new Event('urbanflow:atlas-view-change'));
   }
 
   setAtlasTheme(theme) {
     const selected = saveAtlasTheme(theme, this.panelStorage);
     applyAtlasTheme(selected);
+    this.map.setAtlasTheme?.(selected);
     const control = $('#atlasThemeSelect');
     if (control && control.value !== selected) control.value = selected;
     return selected;
@@ -1018,35 +1047,23 @@ export class UI {
   }
 
   setAnalyticsModeFromControl(mode) {
+    if (!['off', 'demand', 'queues', 'load', 'profit', 'travel', 'access', 'flow', 'overload', 'unmet', 'cityEvolution', 'landUse', 'investments'].includes(mode)) return;
     const view = ['flow', 'queues', 'unmet', 'load', 'travel', 'demand'].includes(mode) ? 'passengers'
       : ['cityEvolution', 'landUse', 'investments'].includes(mode) ? 'development'
         : mode === 'profit' ? 'operations' : null;
-    if (view) this.atlasPreferences = saveAtlasPreferences({ ...this.atlasPreferences, view }, this.panelStorage);
-    const changedLayer = this.game.state.analyticsMode !== mode;
-    if (!changedLayer) { this.render(); return; }
-
-    // Layer changes affect map styling, diagnostics and a small set of panels.
-    // Avoid rebuilding campaign, fleet and line-list DOM for this view-only action.
-    const tutorial = this.game.state.preferences?.tutorialActions;
-    const tutorialBefore = tutorial ? `${tutorial.opportunities}:${tutorial.investment}` : '';
-    const onChange = this.game.events.onChange;
-    let result;
-    try {
-      this.game.events.onChange = null;
-      result = this.game.setAnalyticsMode(mode);
-    } finally {
-      this.game.events.onChange = onChange;
-    }
-    if (!this.checkResult(result)) return;
+    this.atlasPreferences = saveAtlasPreferences({ ...this.atlasPreferences, ...(view ? { view } : {}), analyticsMode: mode }, this.panelStorage);
+    this.map.setAnalyticsMode?.(mode);
+    // Explicitly opening a diagnostic is a tutorial action; the map preference
+    // itself stays outside the campaign state.
+    if (['cityEvolution', 'landUse'].includes(mode)) this.game.markTutorialAction?.('opportunities');
+    if (mode === 'investments') this.game.markTutorialAction?.('investment');
+    if (mode !== 'off') this.game.markTutorialDiagnosisViewed?.(mode);
     const clock = gameClock(this.game.state.elapsedMinutes, this.game.state.calendar);
     const points = this.game.visiblePoints();
     this.renderAnalytics(clock.minuteOfDay);
     this.renderCityEvolutionPanel(points);
     this.renderLandUsePanel(points);
     this.renderInvestmentsPanel(points);
-    if (tutorial && tutorialBefore !== `${tutorial.opportunities}:${tutorial.investment}`) {
-      this.renderTutorial(this.game.availableTypes(), this.game.previewLine());
-    }
     this.map.render(points, this.game.state);
     this.map.highlightLine?.(this.selectedLineId);
   }
@@ -1117,7 +1134,7 @@ export class UI {
     $('.analytics-section > .diagnostic-grid').hidden = active !== 'passengers';
     $('.event-panel').hidden = !['transport', 'passengers'].includes(active);
     $('.mobility-panel').hidden = active !== 'passengers';
-    const mode = this.game.state.analyticsMode;
+    const mode = this.atlasPreferences.analyticsMode;
     $('#cityEvolutionPanel').hidden = active !== 'development' || mode !== 'cityEvolution';
     $('#landUsePanel').hidden = active !== 'development' || mode !== 'landUse';
     $('#investmentsPanel').hidden = active !== 'development' || mode !== 'investments';
@@ -1403,17 +1420,17 @@ export class UI {
     const modeTitles = { off: 'Wyłącz warstwę analityczną', demand: 'Potencjał szacunkowy i wygenerowane podróże', flow: 'Zaobserwowane obciążenie pojazdów', overload: 'Podświetl odcinki o wysokim obciążeniu', queues: 'Liczba oczekujących na punktach', unmet: 'Zgromadzone niezrealizowane próby', profit: 'Obserwowany bilans linii', load: 'Wykorzystanie pojemności odcinków', travel: 'Czas oczekiwania', access: 'Dostępność punktów', cityEvolution: 'Modelowane zmiany obszarów miasta i ich dostępności', landUse: 'Model zagospodarowania i intensywności obszarów', investments: 'Planowanie i obserwacja projektów miejskich' };
     const modesSignature = `${this.atlasPreferences.view}:${modes.map(([id]) => id).join(',')}`;
     if (this.analyticsModesSignature !== modesSignature) {
-      this.setHtml('analyticsModes', modes.map(([id, label]) => `<button type="button" data-action="analytics-mode" data-mode="${id}" class="${state.analyticsMode === id ? 'active' : ''}" aria-pressed="${state.analyticsMode === id}" title="${modeTitles[id]}">${label}</button>`).join(''));
+      this.setHtml('analyticsModes', modes.map(([id, label]) => `<button type="button" data-action="analytics-mode" data-mode="${id}" class="${this.atlasPreferences.analyticsMode === id ? 'active' : ''}" aria-pressed="${this.atlasPreferences.analyticsMode === id}" title="${modeTitles[id]}">${label}</button>`).join(''));
       this.analyticsModesSignature = modesSignature;
     } else {
       $('#analyticsModes').querySelectorAll('[data-action="analytics-mode"]').forEach(button => {
-        const selected = button.dataset.mode === state.analyticsMode;
+        const selected = button.dataset.mode === this.atlasPreferences.analyticsMode;
         button.classList.toggle('active', selected);
         button.setAttribute('aria-pressed', String(selected));
       });
     }
     const legends = { demand: 'Popyt potencjalny jest estymacją modelu; obserwowane wygenerowane podróże pochodzą z symulacji.', flow: 'Grubość pokazuje zaobserwowane obciążenie pojazdów; zielony <65%, pomarańczowy 65–94%, czerwony ≥95%. To wykorzystanie miejsc, nie licznik przejazdów na segmencie.', overload: 'Czerwony odcinek osiągnął co najmniej 95% zaobserwowanego obciążenia.', queues: 'Rozmiar punktu pokazuje liczbę pasażerów aktualnie oczekujących.', unmet: 'Punkty pokazują zgromadzone, zaobserwowane niezrealizowane próby podróży.', profit: 'Kolor linii pokazuje obserwowany bilans operacyjny na godzinę.', load: 'Kolor odcinka pokazuje zaobserwowane wykorzystanie pojemności.', cityEvolution: 'Kolor oznacza atrakcyjność obszaru: czerwony niższą, żółty pośrednią, zielony wyższą. Rozmiar oznacza potencjał rozwoju. Wartości to parametry gry, nie dane demograficzne.', landUse: 'Kolor markera oznacza dominującą modelowaną funkcję terenu, rozmiar — intensywność zabudowy. Markery nie są poligonami dzielnic.', investments: 'Żółty marker oznacza projekt w realizacji, zielony ukończoną inwestycję. Podgląd nie pokazuje parceli ani dokładnego obrysu.' };
-    this.setText('networkLegend', legends[state.analyticsMode] || 'Warstwa mapy korzysta z danych bieżącej symulacji. Potencjalny popyt w podsumowaniu jest estymacją.');
+    this.setText('networkLegend', legends[this.atlasPreferences.analyticsMode] || 'Warstwa mapy korzysta z danych bieżącej symulacji. Potencjalny popyt w podsumowaniu jest estymacją.');
     this.renderAtlasNavigation();
     const problems = networkProblems(state, points);
     this.setText('networkProblemCount', `${problems.length} obserwacji`);
@@ -1453,7 +1470,7 @@ export class UI {
     const panel = $('#cityEvolutionPanel');
     if (!panel) return;
     const { state } = this.game;
-    const show = state.analyticsMode === 'cityEvolution';
+    const show = this.atlasPreferences.analyticsMode === 'cityEvolution';
     panel.hidden = !show;
     if (!show) return;
     const model = cityEvolutionSnapshot(state.cityEvolution);
@@ -1511,7 +1528,7 @@ export class UI {
     const panel = $('#landUsePanel');
     if (!panel) return;
     const { state } = this.game;
-    const show = state.analyticsMode === 'landUse';
+    const show = this.atlasPreferences.analyticsMode === 'landUse';
     panel.hidden = !show;
     if (!show) return;
     const zones = Object.values(state.cityEvolution?.districts || {}).filter(zone => points.some(point => point.id === zone.id && point.type !== 'stop'));
@@ -1541,7 +1558,7 @@ export class UI {
     const panel = $('#investmentsPanel');
     if (!panel) return;
     const { state } = this.game;
-    const show = state.analyticsMode === 'investments';
+    const show = this.atlasPreferences.analyticsMode === 'investments';
     panel.hidden = !show;
     if (!show) return;
     const zones = Object.values(state.cityEvolution?.districts || {}).filter(zone => points.some(point => point.id === zone.id && point.type !== 'stop'));

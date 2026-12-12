@@ -77,6 +77,8 @@ export class GameMap {
     this.markers = new Map(); this.lines = new Map(); this.vehicles = new Map(); this.orderMarkers = new Map(); this.tramControlMarkers = new Map();
     this.pointViews = new Map(); this.starterLayers = new Set(); this.effectTimers = new Set();
     this.visible = true; this.intersecting = true; this.frameId = null; this.lastFrame = 0; this.perspective = 'city';
+    this.atlasWorkspace = 'transport'; this.analyticsMode = 'off';
+    this.atlasTheme = 'city';
     this.mapLibreAdapter = null; this.mapLibrePreviewActive = false; this.lastMapLibreSnapshotAt = 0;
     this.renderer = new MapRendererFacade(new LeafletRendererAdapter(L), (error, operation) => {
       console.error(`Renderer ${operation} failed:`, error);
@@ -176,11 +178,13 @@ export class GameMap {
   centerCity() {
     if (!this.city) return;
     const padding = this.element.clientWidth < 500 ? [30, 80] : [70, 70];
-    this.renderer.fitBounds(this.city.points.filter(p => p.type !== 'stop').map(p => [p.lat, p.lng]), { padding, maxZoom: this.city.zoom });
+    const points = this.city.points.filter(p => p.type !== 'stop').map(p => [p.lat, p.lng]);
+    const options = { padding, maxZoom: this.city.zoom };
+    if (this.mapLibrePreviewActive) this.mapLibreAdapter?.fitLatLngBounds?.(points, options);
+    else this.renderer.fitBounds(points, options);
   }
   setPerspective(perspective) {
     this.perspective = perspective === 'regional' ? 'regional' : 'city';
-    if (this.perspective === 'regional' && this.mapLibrePreviewActive) this.disableMapLibrePreview();
     if (this.wrapper) this.wrapper.dataset.perspective = this.perspective;
     if (this.perspective === 'regional') this.focusRegional();
     else this.centerCity();
@@ -196,16 +200,41 @@ export class GameMap {
     const points = selected
       ? [this.city.center, [selected.lat, selected.lng], ...(localHub ? [[localHub.lat, localHub.lng]] : [])]
       : [this.city.center, ...satellitePoints.map(point => [point.lat, point.lng])];
-    this.renderer.fitBounds(points, { padding, maxZoom: selected ? Math.min(this.city.zoom, 10) : Math.min(this.city.zoom, 9) });
+    const options = { padding, maxZoom: selected ? Math.min(this.city.zoom, 10) : Math.min(this.city.zoom, 9) };
+    if (this.mapLibrePreviewActive) this.mapLibreAdapter?.fitLatLngBounds?.(points, options);
+    else this.renderer.fitBounds(points, options);
   }
   setVisible(visible) { this.visible = Boolean(visible); this.syncAnimation(); if (this.visible && this.mapLibrePreviewActive) this.mapLibreAdapter?.resize(); }
 
   setAtlasWorkspace(workspace) {
-    if (workspace === 'planning' && this.mapLibrePreviewActive) this.disableMapLibrePreview();
+    const valid = new Set(['transport', 'planning', 'passengers', 'development', 'operations']);
+    this.atlasWorkspace = valid.has(workspace) ? workspace : 'transport';
+    this.mapLibreAdapter?.setWorkspace?.(this.atlasWorkspace);
+    this.syncMapLibrePreview(performance.now(), true);
+    return this.atlasWorkspace;
+  }
+
+  setAnalyticsMode(mode) {
+    const valid = new Set(['off', 'demand', 'queues', 'load', 'profit', 'travel', 'access', 'flow', 'overload', 'unmet', 'cityEvolution', 'landUse', 'investments']);
+    this.analyticsMode = valid.has(mode) ? mode : 'off';
+    if (this.wrapper) this.wrapper.dataset.analytics = this.analyticsMode;
+    if (this.currentPoints && this.currentGameState) {
+      const { minuteOfDay } = gameClock(this.currentGameState.elapsedMinutes, this.currentGameState.calendar);
+      this.renderLines(this.currentGameState, minuteOfDay);
+      this.renderAnalytics(this.currentPoints, this.currentGameState, minuteOfDay);
+      this.syncMapLibrePreview(performance.now(), true);
+    }
+    return this.analyticsMode;
+  }
+
+  setAtlasTheme(theme) {
+    this.atlasTheme = ['city', 'network', 'midnight'].includes(theme) ? theme : 'city';
+    this.mapLibreAdapter?.setTheme?.(this.atlasTheme);
+    return this.atlasTheme;
   }
 
   enableMapLibrePreview(adapter) {
-    if (!adapter || !this.city || this.perspective === 'regional') return false;
+    if (!adapter || !this.city) return false;
     if (this.mapLibrePreviewActive) this.disableMapLibrePreview();
     try {
       const container = document.getElementById('atlasVectorMap');
@@ -214,9 +243,10 @@ export class GameMap {
       this.wrapper?.classList.add('is-vector-preview');
       document.documentElement.classList.add('atlas-city-vector-mode');
       container.setAttribute('aria-hidden', 'false');
-      adapter.initialize(container, { center: [center.lng, center.lat], zoom: Math.max(12, Math.min(15, this.renderer.getZoom())) });
+      adapter.initialize(container, { center: [center.lng, center.lat], zoom: Math.max(12, Math.min(15, this.renderer.getZoom())), workspace: this.atlasWorkspace });
       this.mapLibreAdapter = adapter;
       this.mapLibrePreviewActive = true;
+      adapter.setTheme?.(this.atlasTheme);
       this.renderer.setLayerVisible('osm-world', false);
       this.syncMapLibrePreview(performance.now(), true);
       requestAnimationFrame(() => adapter.resize());
@@ -252,9 +282,14 @@ export class GameMap {
     const lines = [...this.lines.values()].filter(record => record.line && !record.line.routingUnavailable)
       .map(record => ({ id: record.line.id, type: record.line.type, color: record.color, signature: record.signature, selected: this.selectedLineId === record.line.id,
         segments: record.display?.roads || [] }));
-    const stops = (this.currentPoints || []).filter(point => point.type === 'stop' && (served.has(point.id) || selected.has(point.id)))
-      .slice(0, 180).map(point => ({ id: point.id, position: [point.lat, point.lng], lineId: state.lines.find(line => line.stops?.includes(point.id))?.id,
-        color: this.lines.get(state.lines.find(line => line.stops?.includes(point.id))?.id)?.color }));
+    const eligibleStops = (this.currentPoints || []).filter(point => point.type === 'stop'
+      && (this.atlasWorkspace === 'planning' || served.has(point.id) || selected.has(point.id)));
+    const stops = [...eligibleStops].sort((a, b) => Number(served.has(b.id) || selected.has(b.id)) - Number(served.has(a.id) || selected.has(a.id)))
+      .slice(0, 240).map(point => {
+        const line = state.lines.find(item => item.stops?.includes(point.id));
+        return { id: point.id, name: point.name, position: [point.lat, point.lng], lineId: line?.id, color: this.lines.get(line?.id)?.color,
+          selected: selected.has(point.id), served: served.has(point.id) };
+      });
     const vehicles = [...this.vehicles.values()].slice(0, MAX_VEHICLE_MARKERS).flatMap(vehicle => {
       const position = vehicle.marker.getLatLng?.();
       return position && Number.isFinite(position.lat) && Number.isFinite(position.lng)
@@ -263,13 +298,122 @@ export class GameMap {
         : [];
     });
     const staticSignature = `${lines.map(line => `${line.id}:${line.signature}:${line.selected ? 1 : 0}:${line.color}`).join('|')}#${stops.map(stop => `${stop.id}:${stop.position[0]}:${stop.position[1]}:${stop.lineId || ''}`).join('|')}`;
-    return { lines, stops, vehicles, staticSignature };
+    const preview = this.currentMapLibrePreview;
+    return { lines, stops, vehicles, preview, staticSignature: `${staticSignature}#preview:${JSON.stringify(preview || null)}` };
   }
 
   syncMapLibrePreview(now = performance.now(), force = false) {
     if (!this.mapLibrePreviewActive || !this.mapLibreAdapter || (!force && now - this.lastMapLibreSnapshotAt < 220)) return;
     this.lastMapLibreSnapshotAt = now;
     this.mapLibreAdapter.updateTransit(this.mapLibreTransitSnapshot());
+    const analytics = this.mapLibreAnalyticsSnapshot();
+    this.mapLibreAdapter.updateAnalytics?.(analytics.features, analytics.signature);
+  }
+
+  mapLibreAnalyticsSnapshot() {
+    const mode = this.analyticsMode;
+    const state = this.currentGameState;
+    const points = this.currentPoints || [];
+    if (!state || mode === 'off') return { features: [], signature: `${mode}:empty` };
+    const feature = (id, geometryType, geometry, properties) => ({
+      type: 'Feature', id: String(id), geometry,
+      properties: { id: String(id), geometryType, ...properties }
+    });
+    const pointFeature = (point, ratio, color, extra = {}) => feature(point.id, 'point', {
+      type: 'Point', coordinates: [point.lng, point.lat]
+    }, { targetId: point.id, ratio: Math.max(0, Math.min(1, ratio)), color, ...extra });
+    const features = [];
+    if (['cityEvolution', 'landUse', 'investments'].includes(mode)) {
+      const districts = state.cityEvolution?.districts || {};
+      const projects = new Map();
+      for (const project of state.investments?.projects || []) projects.set(project.districtId, project);
+      for (const project of [...(state.investments?.history || [])].reverse()) {
+        if (project.status === 'completed' && !projects.has(project.districtId)) projects.set(project.districtId, project);
+      }
+      for (const point of points) {
+        if (point.type === 'stop') continue;
+        const zone = districts[point.id];
+        if (!zone) continue;
+        if (mode === 'cityEvolution') {
+          const attractiveness = Math.max(zone.residentialAttractiveness || 0, zone.economicAttractiveness || 0);
+          const color = attractiveness < 40 ? '#bc5144' : attractiveness < 68 ? '#d2a43e' : '#378760';
+          features.push(pointFeature(point, attractiveness / 100, color, {
+            targetType: 'city', observed: false, value: attractiveness, residents: Math.round(zone.residents || 0), jobs: Math.round(zone.jobs || 0)
+          }));
+        } else if (mode === 'landUse' && zone.landUse) {
+          const dominant = landUseDominantUse(zone.landUse);
+          const colors = { residential: '#4b8b62', retail: '#d18a36', office: '#7161a8', industrial: '#68737c', public: '#318f9d', green: '#75a64b', reserve: '#a7a99b' };
+          const intensity = { low: 0.3, medium: 0.65, high: 1 }[zone.landUse.intensity] || 0.3;
+          features.push(pointFeature(point, intensity, colors[dominant] || '#777777', {
+            targetType: 'land-use', observed: false, landUse: dominant, intensity: zone.landUse.intensity
+          }));
+        } else if (mode === 'investments') {
+          const project = projects.get(point.id);
+          if (!project) continue;
+          const progress = project.status === 'completed' ? 1 : project.status === 'in-progress' && project.completesAt > project.approvedAt
+            ? Math.max(0, Math.min(1, (state.elapsedMinutes - project.approvedAt) / (project.completesAt - project.approvedAt))) : 0;
+          features.push(pointFeature(point, progress, project.status === 'completed' ? '#31845a' : '#d49434', {
+            targetType: 'investment', observed: false, status: project.status, projectType: project.type
+          }));
+        }
+      }
+    } else if (['demand', 'queues', 'access', 'travel', 'unmet'].includes(mode)) {
+      const served = new Set(state.lines.flatMap(line => line.stops || []));
+      const dayType = gameClock(state.elapsedMinutes, state.calendar).dayType;
+      const minuteOfDay = gameClock(state.elapsedMinutes, state.calendar).minuteOfDay;
+      const forecast = mode === 'demand'
+        ? new Map(latentDemand(this.city.points, state.lines, minuteOfDay, state.cityEvents, state.elapsedMinutes, dayType, state.cityEvolution).map(item => [item.pointId, item]))
+        : null;
+      const values = points.map(point => {
+        if (mode === 'demand') return Math.max(state.diagnostics?.generatedByPoint?.[point.id] || 0, (forecast?.get(point.id)?.potential || 0) * 10);
+        if (mode === 'access') return served.has(point.id) ? 1 : 0.18;
+        if (mode === 'travel') return served.has(point.id) ? Math.max(5, state.passengers?.[point.id]?.waiting || 5) : 70;
+        if (mode === 'unmet') return Object.values(state.diagnostics?.failureByPoint?.[point.id] || {}).reduce((sum, count) => sum + count, 0);
+        return state.passengers?.[point.id]?.waiting || 0;
+      });
+      const maximum = Math.max(1, ...values);
+      points.forEach((point, index) => {
+        const value = values[index];
+        if (value <= 0) return;
+        const ratio = Math.min(1, value / maximum);
+        const isServed = served.has(point.id);
+        const color = mode === 'demand' ? (isServed ? '#8f3fb0' : '#d36e33')
+          : mode === 'access' ? (isServed ? '#2c9664' : '#c84b42')
+            : mode === 'unmet' ? '#a83232' : ratio > 0.65 ? '#c84b42' : ratio > 0.3 ? '#e48b35' : '#efc95d';
+        features.push(pointFeature(point, ratio, color, {
+          targetType: 'point', observed: mode !== 'demand' && mode !== 'access', value: Math.round(value), served: isServed, mode
+        }));
+      });
+    } else if (['load', 'flow', 'overload', 'profit'].includes(mode)) {
+      for (const line of state.lines) {
+        const record = this.lines.get(line.id);
+        const roads = record?.display?.roads || [];
+        const ratio = Math.min(1, Math.max(0, Number(line.stats?.load) || 0));
+        const balance = Number(line.stats?.balancePerHour) || 0;
+        const color = mode === 'profit' ? finiteColor(balance)
+          : mode === 'overload' ? (ratio >= 0.95 ? '#c43f38' : '#9da99f')
+            : ratio >= 0.95 ? '#c43f38' : ratio >= 0.65 ? '#e48632' : '#43a36f';
+        roads.forEach((path, index) => {
+          const coordinates = (path || []).filter(item => Array.isArray(item) && Number.isFinite(item[0]) && Number.isFinite(item[1])).map(([lat, lng]) => [lng, lat]);
+          if (coordinates.length < 2) return;
+          features.push(feature(`${line.id}:${index}`, 'line', { type: 'LineString', coordinates }, {
+            targetId: line.id, targetType: 'line', ratio, color, observed: true, mode, load: ratio, balancePerHour: balance
+          }));
+        });
+      }
+    }
+    const signature = `${mode}:${JSON.stringify(features)}`;
+    return { features, signature };
+  }
+
+  mapLibreVehicleSnapshot() {
+    return [...this.vehicles.values()].flatMap(vehicle => {
+      const position = vehicle.marker.getLatLng?.();
+      if (!position || !Number.isFinite(position.lat) || !Number.isFinite(position.lng)) return [];
+      return [{ id: `${vehicle.record.line.id}:${vehicle.index}`, lineId: vehicle.record.line.id,
+        transportType: vehicle.record.line.type, selected: this.selectedLineId === vehicle.record.line.id,
+        heading: vehicle.headingDegrees ?? 0, position: [position.lat, position.lng] }];
+    }).slice(0, MAX_VEHICLE_MARKERS);
   }
 
   highlightLine(id) {
@@ -304,7 +448,7 @@ export class GameMap {
     const night = clock.hour >= 21 || clock.hour < 6;
     const rush = (clock.hour >= 7 && clock.hour < 10) || (clock.hour >= 16 && clock.hour < 19);
     this.wrapper?.classList.toggle('is-night', night); this.wrapper?.classList.toggle('is-rush-hour', rush);
-    if (this.wrapper) { this.wrapper.dataset.timePeriod = night ? 'night' : rush ? 'rush' : 'day'; this.wrapper.dataset.analytics = gameState.analyticsMode || 'off'; }
+    if (this.wrapper) { this.wrapper.dataset.timePeriod = night ? 'night' : rush ? 'rush' : 'day'; this.wrapper.dataset.analytics = this.analyticsMode; }
     this.renderPoints(points, gameState); this.renderLines(gameState, clock.minuteOfDay); this.renderTramInfrastructure(gameState.tramInfrastructure);
     this.renderAnalytics(points, gameState, clock.minuteOfDay);
     this.renderEvents(gameState); this.renderPreview(gameState);
@@ -459,8 +603,8 @@ export class GameMap {
       this.syncSegmentHandles(record, selected);
       const overloaded = (line.stats?.load || 0) >= 0.95 || (line.stats?.waiting || 0) > Math.max(48, transport.capacity);
       const profitColor = finiteColor(line.stats?.balancePerHour || 0);
-      const displayColor = gameState.analyticsMode === 'profit' ? profitColor : color;
-      record.route.setStyle({ color: displayColor, weight: selected ? 8 : 6, opacity: gameState.analyticsMode === 'load' ? 0.3 : 0.96, dashArray: overloaded ? '8 5' : null });
+      const displayColor = this.analyticsMode === 'profit' ? profitColor : color;
+      record.route.setStyle({ color: displayColor, weight: selected ? 8 : 6, opacity: this.analyticsMode === 'load' ? 0.3 : 0.96, dashArray: overloaded ? '8 5' : null });
       record.casing.setStyle({ color: overloaded ? '#d94d42' : '#10201d', weight: selected ? 13 : 10, opacity: overloaded ? 0.95 : 0.78 });
       record.route.getElement()?.classList.toggle('overloaded', overloaded); record.route.getElement()?.classList.toggle('selected', selected);
       record.route.getElement()?.classList.toggle('routing-unavailable', Boolean(line.routingUnavailable));
@@ -579,7 +723,7 @@ export class GameMap {
 
   renderAnalytics(points, gameState, minuteOfDay) {
     this.analysisLayer.clearLayers();
-    const mode = gameState.analyticsMode || 'off';
+    const mode = this.analyticsMode;
     if (mode === 'off' || mode === 'profit') return;
     if (mode === 'investments') {
       const zones = gameState.cityEvolution?.districts || {};
@@ -761,10 +905,13 @@ export class GameMap {
     const access = segments.flatMap(segment => segment.accessSegments || [])
       .filter(path => path.length >= 2 && (path[0][0] !== path.at(-1)[0] || path[0][1] !== path.at(-1)[1]));
     if (!coordinates.length) {
+      this.currentMapLibrePreview = null;
       this.preview?.remove(); this.previewAccess?.remove(); this.preview = null; this.previewAccess = null;
-      this.renderTramControlPoints(gameState); return;
+      this.renderTramControlPoints(gameState); this.syncMapLibrePreview(performance.now(), true); return;
     }
     const displayColor = details.valid && (!manual || manualRoute?.valid) ? color : '#c43f38';
+    this.currentMapLibrePreview = { segments: coordinates, access, color: displayColor };
+    this.syncMapLibrePreview(performance.now(), true);
     if (!this.preview) this.preview = L.polyline(coordinates, { renderer: this.routeRenderer, color: displayColor, weight: 8,
       opacity: 0.9, dashArray: '5 11', interactive: false, className: 'route-preview route-preview-road', lineCap: 'round' }).addTo(this.map);
     else this.preview.setLatLngs(coordinates).setStyle({ color: displayColor });
@@ -835,6 +982,7 @@ export class GameMap {
       vehicle.headingDegrees = position.heading;
       this.renderer.refreshGeometry(vehicle.marker, position.latlng); vehicle.heading?.style.setProperty('--heading', `${position.heading}deg`);
     });
+    if (this.mapLibrePreviewActive) this.mapLibreAdapter?.updateVehicles?.(this.mapLibreVehicleSnapshot());
   }
 
   syncAnimation() {

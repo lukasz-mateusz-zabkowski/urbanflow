@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const output = join(process.cwd(), 'artifacts', 'alpha-2.10.0-renderer-facade');
+const output = join(process.cwd(), 'artifacts', 'alpha-2.10.5-unified-vector-gameplay');
 const fixtureTile = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#e9eee4"/><path d="M0 120H256M96 0V256" stroke="#d2d8ce" stroke-width="4"/></svg>';
 
 test.use({ hasTouch: true });

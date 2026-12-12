@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const artifacts = join(process.cwd(), 'artifacts', 'alpha-2.9.0');
+const artifacts = join(process.cwd(), 'artifacts', 'alpha-2.10.5-unified-vector-gameplay');
 
 for (const viewport of [
   { name: 'desktop', width: 1366, height: 768 },

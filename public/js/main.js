@@ -197,8 +197,7 @@ if (rendererDevTools && rendererToggle && rendererStatus) {
   const refreshRendererControls = () => {
     const active = Boolean(gameMap?.mapLibrePreviewActive);
     const campaignActive = Boolean(gameMap && !gameElement.classList.contains('is-hidden'));
-    const supportedView = ui?.atlasPreferences?.view !== 'planning' && ui?.atlasPreferences?.perspective !== 'regional';
-    rendererDevTools.hidden = !campaignActive || !supportedView;
+    rendererDevTools.hidden = !campaignActive;
     const cityToolRail = document.getElementById('atlasCityToolRail');
     if (cityToolRail) cityToolRail.hidden = !active;
     rendererToggle.setAttribute('aria-pressed', String(active));
@@ -216,17 +215,15 @@ if (rendererDevTools && rendererToggle && rendererStatus) {
       refreshRendererControls();
       return;
     }
-    if (ui?.atlasPreferences?.view === 'planning' || ui?.atlasPreferences?.perspective === 'regional') {
-      rendererStatus.textContent = 'Atlas Vector działa w widoku miasta; najpierw wróć z planowania lub regionu.';
-      return;
-    }
     rendererToggle.disabled = true;
     rendererStatus.textContent = 'Ładowanie lokalnego wektorowego podkładu Krakowa…';
     try {
-      const { MapLibreAtlasCityAdapter } = await import('/vendor/atlas-maplibre.js?v=2104');
+      const { MapLibreAtlasCityAdapter } = await import('/vendor/atlas-maplibre.js?v=2105');
       const adapter = new MapLibreAtlasCityAdapter({
         pmtilesUrl: new URL('/data/atlas-city/krakow-shortbread.pmtiles', location.origin).href,
         onLineSelect: id => { ui.selectedLineId = id; gameMap.highlightLine(id); ui.renderNetwork(); ui.openPanel(); },
+        onStopSelect: id => gameMap.onPointClick?.(id),
+        onMapClick: latlng => gameMap.onMapClick?.(latlng),
         onLandmarkSelect: landmark => ui.toast(`${landmark.name} · ilustracyjny punkt odniesienia; położenie obiektu pochodzi z rejestru źródeł.`),
         onFallback: error => {
           gameMap.disableMapLibrePreview(); refreshRendererControls();
@@ -235,7 +232,7 @@ if (rendererDevTools && rendererToggle && rendererStatus) {
       });
       window.__urbanflowAtlasVector = adapter;
       const active = gameMap.enableMapLibrePreview(adapter);
-      if (!active) throw new Error('Prototyp jest dostępny wyłącznie dla perspektywy miejskiej.');
+      if (!active) throw new Error('Nie można włączyć mapy wektorowej dla tej kampanii.');
       rendererStatus.textContent = 'OSM lokalnie · kampania bez zmian.';
       refreshRendererControls();
     } catch (error) {

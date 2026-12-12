@@ -506,8 +506,8 @@ export class UrbanFlowGame {
     }
     return { ok: true };
   }
-  markTutorialDiagnosisViewed() {
-    if (this.state.status !== 'playing' || this.state.analyticsMode === 'off' || !this.state.networkHistory.length
+  markTutorialDiagnosisViewed(mode = this.state.analyticsMode) {
+    if (this.state.status !== 'playing' || !['demand', 'queues', 'load', 'profit', 'travel', 'access', 'flow', 'overload', 'unmet', 'cityEvolution', 'landUse', 'investments'].includes(mode) || !this.state.networkHistory.length
       || Number.isSafeInteger(this.state.preferences.tutorialDiagnosisVersion)) return false;
     this.state.preferences.tutorialDiagnosisVersion = this.state.networkVersion;
     this.events.onSave?.(this.state);

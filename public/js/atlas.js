@@ -12,13 +12,19 @@ export const ATLAS_VIEWS = Object.freeze([
 const FILTERS = new Set(['all', 'bus', 'tram']);
 const SORTS = new Set(['load', 'cost', 'profitability']);
 const PERSPECTIVES = new Set(['city', 'regional']);
+export const ATLAS_ANALYTICS_MODES = Object.freeze(['off', 'demand', 'queues', 'load', 'profit', 'travel', 'access', 'flow', 'overload', 'unmet', 'cityEvolution', 'landUse', 'investments']);
 
-const safePreferences = value => ({
-  view: ATLAS_VIEWS.some(item => item.id === value?.view) ? value.view : 'transport',
-  lineFilter: FILTERS.has(value?.lineFilter) ? value.lineFilter : 'all',
-  lineSort: SORTS.has(value?.lineSort) ? value.lineSort : 'load',
-  perspective: PERSPECTIVES.has(value?.perspective) ? value.perspective : 'city'
-});
+const safePreferences = value => {
+  const view = ATLAS_VIEWS.some(item => item.id === value?.view) ? value.view : 'transport';
+  const defaultMode = ATLAS_VIEWS.find(item => item.id === view)?.analyticsMode || 'off';
+  return {
+    view,
+    lineFilter: FILTERS.has(value?.lineFilter) ? value.lineFilter : 'all',
+    lineSort: SORTS.has(value?.lineSort) ? value.lineSort : 'load',
+    perspective: PERSPECTIVES.has(value?.perspective) ? value.perspective : 'city',
+    analyticsMode: ATLAS_ANALYTICS_MODES.includes(value?.analyticsMode) ? value.analyticsMode : defaultMode
+  };
+};
 
 /**
  * Regional coverage is a direct-service summary of modeled satellite points.
