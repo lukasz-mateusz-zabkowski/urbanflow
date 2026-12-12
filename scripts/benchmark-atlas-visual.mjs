@@ -3,7 +3,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 
 const baseUrl = process.env.UF_BENCHMARK_URL || 'http://127.0.0.1:3118';
-const output = resolve(process.env.UF_BENCHMARK_OUT || 'artifacts/alpha-2.10.3-visual-fidelity/benchmark.json');
+const output = resolve(process.env.UF_BENCHMARK_OUT || 'artifacts/alpha-2.10.4-landmarks-illustration/benchmark.json');
+const landmarkMode = process.env.UF_BENCHMARK_LANDMARKS || 'visible';
 const phases = [
   { name: 'city-overview-z14', center: [19.9372, 50.0614], zoom: 14.2, pitch: 32, bearing: -8 },
   { name: 'old-town-z16', center: [19.9347, 50.0538], zoom: 16, pitch: 42, bearing: -8 },
@@ -28,6 +29,14 @@ const pmtiles = page.waitForResponse(response => response.url().includes('krakow
 await page.locator('#atlasRendererToggle').click();
 await pmtiles;
 await page.waitForFunction(() => window.__urbanflowAtlasVector?.loaded, null, { timeout: 30000 });
+if (landmarkMode === 'hidden') {
+  await page.evaluate(() => {
+    const map = window.__urbanflowAtlasVector?.map;
+    for (const id of ['atlas-landmark-illustrations', 'atlas-landmark-names']) {
+      if (map?.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
+    }
+  });
+}
 
 const samples = [];
 for (const phase of phases) {
@@ -69,7 +78,7 @@ for (const phase of phases) {
   samples.push({ phase, ...frame });
 }
 const report = {
-  generatedAt: new Date().toISOString(), baseUrl,
+  generatedAt: new Date().toISOString(), baseUrl, landmarkMode,
   version: health.version, commit: health.commit || health.sha || null,
   viewport: { width: 1672, height: 941, deviceScaleFactor: 1 },
   browser: await browser.version(),

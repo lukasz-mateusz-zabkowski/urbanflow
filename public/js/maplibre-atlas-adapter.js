@@ -9,6 +9,40 @@ const BUILDING_PALETTE = ['#e7d2bd', '#ead8c3', '#dfc9b5', '#eee0cb', '#e3d4c2',
 const protocolsByMapLibre = new WeakMap();
 const GREEN_LAND_KINDS = ['forest', 'park', 'garden', 'grass', 'grassland', 'meadow', 'orchard', 'recreation_ground', 'village_green', 'scrub'];
 
+/** Locations are representative geospatial anchors; artwork is illustrative, never footprint geometry. */
+export const ATLAS_LANDMARKS = Object.freeze([
+  Object.freeze({ id: 'wawel', name: 'Wawel', location: [19.93470311164856, 50.0537944561995], osmRef: 'relation/2270819', assetId: 'atlas-landmark-wawel', assetPath: 'assets/atlas/landmarks/wawel.svg', orientation: 0, iconSize: [[13, 0.19], [15, 0.34], [17, 0.58]], geometrySource: 'OSM representative point from the committed Krakow extract', protectionStatus: 'designated-historic-site', illustrativeOnly: true, source: 'OSM relation 2270819; original UrbanFlow SVG artwork', license: 'Artwork © UrbanFlow project; OSM data ODbL 1.0' }),
+  Object.freeze({ id: 'sukiennice', name: 'Sukiennice', location: [19.93738389, 50.06167806], osmRef: null, wikidata: 'Q1072350', assetId: 'atlas-landmark-sukiennice', assetPath: 'assets/atlas/landmarks/sukiennice.svg', orientation: 0, iconSize: [[13, 0.16], [15, 0.32], [17, 0.54]], geometrySource: 'Wikidata coordinate location for Q1072350; OSM footprint remains independently rendered', protectionStatus: 'designated-historic-site', illustrativeOnly: true, source: 'Wikidata Q1072350 representative coordinate; original UrbanFlow SVG artwork', license: 'Artwork © UrbanFlow project; OSM data ODbL 1.0' }),
+  Object.freeze({ id: 'st-marys', name: 'Bazylika Mariacka', location: [19.939444, 50.061667], osmRef: null, wikidata: 'Q1143171', assetId: 'atlas-landmark-st-marys', assetPath: 'assets/atlas/landmarks/st-marys.svg', orientation: 0, iconSize: [[13, 0.16], [15, 0.34], [17, 0.56]], geometrySource: 'Wikidata coordinate location for Q1143171; OSM footprint remains independently rendered', protectionStatus: 'designated-historic-site', illustrativeOnly: true, source: 'Wikidata Q1143171 representative coordinate; original UrbanFlow SVG artwork', license: 'Artwork © UrbanFlow project; OSM data ODbL 1.0' }),
+  Object.freeze({ id: 'main-market-ensemble', name: 'Rynek Główny', location: [19.9372, 50.0614], osmRef: null, assetId: 'atlas-landmark-main-market', assetPath: 'assets/atlas/landmarks/main-market.svg', orientation: 0, iconSize: [[12, 0.12], [14, 0.22], [16, 0.36]], geometrySource: 'OSM place-label representative point; not a legal or surveyed market boundary', protectionStatus: 'reference-only', illustrativeOnly: true, source: 'OSM place-label representative point; original UrbanFlow SVG artwork', license: 'Artwork © UrbanFlow project; OSM data ODbL 1.0' })
+]);
+
+export function selectVisibleAtlasLabels(candidates, { viewportWidth = Infinity, viewportHeight = Infinity, mobile = false } = {}) {
+  const padding = mobile ? 7 : 3;
+  const gap = mobile ? 8 : 4;
+  const accepted = [];
+  const sorted = [...(candidates || [])].filter(item => Number.isFinite(item.x) && Number.isFinite(item.y))
+    .sort((a, b) => (Number(b.priority) || 0) - (Number(a.priority) || 0) || String(a.id).localeCompare(String(b.id)));
+  for (const item of sorted) {
+    const width = Math.max(12, Number(item.width) || 12);
+    const height = Math.max(12, Number(item.height) || 12);
+    const left = item.x - width / 2, top = item.y - height / 2;
+    if (left < padding || top < padding || left + width > viewportWidth - padding || top + height > viewportHeight - padding) continue;
+    const collides = accepted.some(other => left < other.right + gap && left + width + gap > other.left && top < other.bottom + gap && top + height + gap > other.top);
+    if (collides) continue;
+    accepted.push({ ...item, left, top, right: left + width, bottom: top + height });
+  }
+  return accepted.map(({ left, top, right, bottom, ...item }) => item);
+}
+
+function landmarkFeatureCollection() {
+  return { type: 'FeatureCollection', features: ATLAS_LANDMARKS.map(item => ({
+    type: 'Feature', id: item.id,
+    properties: { id: item.id, name: item.name, assetId: item.assetId, orientation: item.orientation, protectionStatus: item.protectionStatus, illustrativeOnly: item.illustrativeOnly },
+    geometry: { type: 'Point', coordinates: [...item.location] }
+  })) };
+}
+
 function inspectBuildingGeometry(geometry) {
   const coordinates = geometry?.coordinates;
   if (!coordinates) return { hash: 0, key: null, area: 0 };
@@ -45,17 +79,30 @@ export const atlasBuildingPaletteIndex = geometry => inspectBuildingGeometry(geo
 export const atlasBuildingIllustrativeHeight = geometry => Math.max(5, Math.min(15, 4 + Math.sqrt(inspectBuildingGeometry(geometry).area) * 0.32));
 
 function canopyPatternImage() {
-  const width = 48, height = 48, data = new Uint8Array(width * height * 4);
+  const width = 64, height = 64, data = new Uint8Array(width * height * 4);
   const canopies = [
-    { x: 10, y: 10, r: 4, color: [72, 119, 72, 220] },
-    { x: 32, y: 13, r: 4, color: [96, 142, 83, 224] },
-    { x: 20, y: 34, r: 4, color: [63, 107, 69, 220] },
-    { x: 42, y: 39, r: 3, color: [111, 151, 89, 205] }
+    { x: 12, y: 12, r: 7, color: [66, 119, 71, 238], highlight: [139, 173, 104, 210] },
+    { x: 42, y: 16, r: 8, color: [81, 132, 76, 238], highlight: [151, 181, 111, 218] },
+    { x: 23, y: 44, r: 8, color: [58, 107, 66, 238], highlight: [131, 165, 99, 210] },
+    { x: 55, y: 49, r: 6, color: [100, 145, 83, 226], highlight: [163, 187, 120, 204] }
   ];
   for (const canopy of canopies) for (let y = -canopy.r; y <= canopy.r; y++) for (let x = -canopy.r; x <= canopy.r; x++) {
     if (x * x + y * y > canopy.r * canopy.r) continue;
     const px = (canopy.x + x + width) % width, py = (canopy.y + y + height) % height;
-    data.set(canopy.color, (py * width + px) * 4);
+    const edge = x * x + y * y > canopy.r * canopy.r * 0.62;
+    data.set(edge ? canopy.color : canopy.highlight, (py * width + px) * 4);
+  }
+  return { width, height, data };
+}
+
+function roofPatternImage(kind) {
+  const width = 24, height = 24, data = new Uint8Array(width * height * 4);
+  const base = kind === 'terracotta' ? [177, 105, 75, 120] : kind === 'slate' ? [91, 112, 111, 110] : [165, 143, 111, 100];
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const ridge = kind === 'stone' ? (x % 8 === 0 || y % 8 === 0) : (y % 6 === 0 || (kind === 'terracotta' && (x + (Math.floor(y / 6) % 2) * 4) % 12 === 0));
+    if (!ridge) continue;
+    const offset = (y * width + x) * 4;
+    data.set([base[0], base[1], base[2], Math.min(175, base[3] + 35)], offset);
   }
   return { width, height, data };
 }
@@ -99,7 +146,8 @@ export function buildAtlasCityStyle(pmtilesUrl) {
     name: 'UrbanFlow Atlas City - Shortbread 1.0',
     metadata: {
       'urbanflow:data-version': 'bbbike-cracow-2026-11-29',
-      'urbanflow:building-height': 'illustrative, not surveyed'
+      'urbanflow:building-height': 'illustrative, not surveyed',
+      'urbanflow:landmarks': 'representative coordinate anchors with original illustrative SVG symbols; not footprint geometry'
     },
     sources: {
       osm: {
@@ -110,7 +158,8 @@ export function buildAtlasCityStyle(pmtilesUrl) {
         minzoom: 0,
         maxzoom: 14
       },
-      'urbanflow-buildings': { type: 'geojson', data: EMPTY_COLLECTION }
+      'urbanflow-buildings': { type: 'geojson', data: EMPTY_COLLECTION },
+      'atlas-landmarks': { type: 'geojson', data: landmarkFeatureCollection() }
     },
     layers: [
       { id: 'atlas-background', type: 'background', paint: { 'background-color': '#f2efe2' } },
@@ -123,9 +172,11 @@ export function buildAtlasCityStyle(pmtilesUrl) {
       osmLayer({ id: 'osm-rail', type: 'line', source: 'osm', 'source-layer': 'streets', filter: ['==', ['get', 'rail'], true], paint: { 'line-color': '#9b8e84', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.45, 15, 1.8], 'line-dasharray': [2, 1] } }),
       osmLayer({ id: 'osm-building-footprints', type: 'fill', source: 'osm', 'source-layer': 'buildings', minzoom: 12, maxzoom: 15, paint: { 'fill-color': '#e5d5bf', 'fill-outline-color': '#c4ad91', 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 12, 0.26, 14, 0.72] } }),
       { id: 'atlas-buildings-shadow', type: 'fill', source: 'urbanflow-buildings', minzoom: 14, paint: { 'fill-color': '#87725f', 'fill-translate': [1.4, 2.1], 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0.12, 16, 0.2] } },
-      { id: 'atlas-buildings-ground', type: 'fill', source: 'urbanflow-buildings', minzoom: 14, paint: { 'fill-color': ['match', ['get', 'atlasPalette'], 0, BUILDING_PALETTE[0], 1, BUILDING_PALETTE[1], 2, BUILDING_PALETTE[2], 3, BUILDING_PALETTE[3], 4, BUILDING_PALETTE[4], BUILDING_PALETTE[5]], 'fill-outline-color': '#bca58b', 'fill-opacity': 0.97 } },
+      { id: 'atlas-buildings-ground', type: 'fill', source: 'urbanflow-buildings', minzoom: 14, paint: { 'fill-color': ['match', ['get', 'atlasPalette'], 0, BUILDING_PALETTE[0], 1, BUILDING_PALETTE[1], 2, BUILDING_PALETTE[2], 3, BUILDING_PALETTE[3], 4, BUILDING_PALETTE[4], BUILDING_PALETTE[5]], 'fill-pattern': ['match', ['get', 'atlasRoofPattern'], 'terracotta', 'atlas-roof-terracotta', 'slate', 'atlas-roof-slate', 'atlas-roof-stone'], 'fill-outline-color': '#ad9275', 'fill-opacity': 0.98 } },
       { id: 'atlas-buildings-volume', type: 'fill-extrusion', source: 'urbanflow-buildings', minzoom: 15.3, metadata: { 'urbanflow:height-is-illustrative': true, 'urbanflow:palette-is-decorative': true }, paint: { 'fill-extrusion-color': ['match', ['get', 'atlasPalette'], 0, BUILDING_PALETTE[0], 1, BUILDING_PALETTE[1], 2, BUILDING_PALETTE[2], 3, BUILDING_PALETTE[3], 4, BUILDING_PALETTE[4], BUILDING_PALETTE[5]], 'fill-extrusion-height': ['get', 'atlasIllustrativeHeight'], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': 0.98, 'fill-extrusion-vertical-gradient': true } },
       { id: 'atlas-buildings-contours', type: 'line', source: 'urbanflow-buildings', minzoom: 15.5, paint: { 'line-color': '#a58d75', 'line-width': ['interpolate', ['linear'], ['zoom'], 15.5, 0.25, 17, 0.65], 'line-opacity': 0.84 } },
+      { id: 'atlas-landmark-illustrations', type: 'symbol', source: 'atlas-landmarks', minzoom: 13.4, layout: { 'icon-image': ['get', 'assetId'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 13.4, 0.16, 15, 0.48, 17, 0.82], 'icon-anchor': 'center', 'icon-rotate': ['get', 'orientation'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-padding': 8 }, paint: { 'icon-opacity': 0.98 } },
+      { id: 'atlas-landmark-names', type: 'symbol', source: 'atlas-landmarks', minzoom: 14.2, layout: { 'text-field': ['get', 'name'], 'text-font': ['Open Sans Semibold', 'Arial Unicode MS Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 14.2, 10, 16, 12], 'text-offset': [0, 2.7], 'text-anchor': 'top', 'text-max-width': 10, 'text-allow-overlap': false, 'text-ignore-placement': false }, paint: { 'text-color': '#4f4438', 'text-halo-color': '#fff7e7', 'text-halo-width': 2, 'text-halo-blur': 0.5 } },
       { id: 'osm-landmark-halo', type: 'circle', source: 'osm', 'source-layer': 'pois', minzoom: 14, filter: ['any', ['==', ['get', 'historic'], 'castle'], ['==', ['get', 'amenity'], 'place_of_worship']], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 3.2, 17, 7], 'circle-color': ['case', ['==', ['get', 'historic'], 'castle'], '#a65b3e', '#687e5a'], 'circle-stroke-color': '#fff9e8', 'circle-stroke-width': 2, 'circle-opacity': 0.98 } },
       { id: 'osm-heritage-markers', type: 'circle', source: 'osm', 'source-layer': 'pois', filter: ['in', ['get', 'historic'], ['literal', ['castle', 'monument', 'ruins', 'archaeological_site']]], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 2.6, 16, 5], 'circle-color': '#b87545', 'circle-stroke-color': '#fff8e9', 'circle-stroke-width': 1.6, 'circle-opacity': 0.96 } },
       osmLayer({ id: 'osm-place-points', type: 'circle', source: 'osm', 'source-layer': 'place_labels', minzoom: 6, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 1.4, 12, 3], 'circle-color': '#526f63', 'circle-stroke-color': '#f8f5e8', 'circle-stroke-width': 1 } }),
@@ -195,11 +246,12 @@ export function buildTransitFeatureCollection(snapshot = {}) {
 }
 
 export class MapLibreAtlasCityAdapter {
-  constructor({ maplibre = maplibregl, pmtilesUrl, onLineSelect = null, onFallback = null } = {}) {
+  constructor({ maplibre = maplibregl, pmtilesUrl, onLineSelect = null, onLandmarkSelect = null, onFallback = null } = {}) {
     if (!pmtilesUrl) throw new TypeError('A PMTiles URL is required.');
     this.maplibre = maplibre;
     this.pmtilesUrl = pmtilesUrl;
     this.onLineSelect = onLineSelect;
+    this.onLandmarkSelect = onLandmarkSelect;
     this.onFallback = onFallback;
     this.map = null;
     this.loaded = false;
@@ -209,6 +261,7 @@ export class MapLibreAtlasCityAdapter {
     this.vehicleMarkers = new Map();
     this.protectedMarkers = new Map();
     this.protectedReferenceNames = new Set();
+    this.landmarkInspector = null;
     this.lastError = null;
     this.lastHeritageQueryAt = 0;
     this.lastBuildingsViewportKey = null;
@@ -270,8 +323,12 @@ export class MapLibreAtlasCityAdapter {
     map.addSource('urbanflow-transit', { type: 'geojson', data: { type: 'FeatureCollection', features: this.lastTransitStaticFeatures } });
     if (typeof map.addImage === 'function') {
       map.addImage('atlas-green-canopy', canopyPatternImage(), { pixelRatio: 2 });
+      map.addImage('atlas-roof-terracotta', roofPatternImage('terracotta'), { pixelRatio: 2 });
+      map.addImage('atlas-roof-stone', roofPatternImage('stone'), { pixelRatio: 2 });
+      map.addImage('atlas-roof-slate', roofPatternImage('slate'), { pixelRatio: 2 });
       map.addLayer({ id: 'osm-land-canopy', type: 'fill', source: 'osm', 'source-layer': 'land', filter: ['in', ['get', 'kind'], ['literal', GREEN_LAND_KINDS]], paint: { 'fill-pattern': 'atlas-green-canopy', 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 10, 0.16, 16, 0.4] } }, 'osm-water');
     }
+    this.loadLandmarkImages();
     this.refreshProtectedSites();
     map.addLayer({ id: 'urbanflow-transit-casing', type: 'line', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'line'], paint: { 'line-color': '#fffdf6', 'line-width': ['case', ['boolean', ['get', 'selected'], false], 10, 7], 'line-opacity': 0.96 } });
     map.addLayer({ id: 'urbanflow-transit-routes', type: 'line', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'line'], paint: { 'line-color': ['get', 'color'], 'line-width': ['case', ['boolean', ['get', 'selected'], false], 6.8, 4.2], 'line-opacity': 0.98 } });
@@ -280,6 +337,13 @@ export class MapLibreAtlasCityAdapter {
       const lineId = event?.features?.[0]?.properties?.id;
       if (lineId) this.onLineSelect?.(lineId);
     });
+    map.on('click', 'atlas-landmark-illustrations', event => {
+      const id = String(event?.features?.[0]?.properties?.id || '');
+      const item = ATLAS_LANDMARKS.find(landmark => landmark.id === id);
+      if (item) this.showLandmarkInspector(item);
+    });
+    map.on('mouseenter', 'atlas-landmark-illustrations', () => { if (map.getCanvas) map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', 'atlas-landmark-illustrations', () => { if (map.getCanvas) map.getCanvas().style.cursor = ''; });
     map.on('idle', () => { this.refreshOsmLabels(); this.refreshAtlasBuildings(); });
     this.lastTransitSourceSignature = this.lastTransitStaticSignature;
   }
@@ -400,7 +464,8 @@ export class MapLibreAtlasCityAdapter {
           if (!key || seen.has(key)) continue;
           seen.add(key);
           const atlasIllustrativeHeight = Math.max(5, Math.min(15, 4 + Math.sqrt(profile.area) * 0.32));
-          features.push({ type: 'Feature', id: key, properties: { atlasPalette: profile.hash % BUILDING_PALETTE.length, atlasIllustrativeHeight }, geometry });
+          const atlasRoofPattern = ['terracotta', 'stone', 'slate'][profile.hash % 3];
+          features.push({ type: 'Feature', id: key, properties: { atlasPalette: profile.hash % BUILDING_PALETTE.length, atlasRoofPattern, atlasIllustrativeHeight }, geometry });
         }
         processingMs += Math.max(0, now() - chunkStartedAt);
         if (index < sourceFeatures.length) {
@@ -429,9 +494,11 @@ export class MapLibreAtlasCityAdapter {
       for (const feature of collection.features || []) {
         const [lng, lat] = feature.geometry?.coordinates || [];
         if (feature.geometry?.type !== 'Point' || !Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+        const referenceName = feature.properties?.reference || feature.id;
+        this.protectedReferenceNames.add(String(referenceName));
+        if (String(feature.id) === 'wawel-castle-anchor') continue; // replaced by the clickable, illustrated landmark layer
         const element = document.createElement('span');
         element.className = 'atlas-protected-anchor';
-        const referenceName = feature.properties?.reference || feature.id;
         const protectedKind = feature.properties?.sourceTag === 'historic=castle' ? 'castle' : 'quarter';
         element.dataset.osmKind = protectedKind;
         const mark = document.createElement('span');
@@ -447,7 +514,6 @@ export class MapLibreAtlasCityAdapter {
         element.title = feature.properties?.note || 'Punkt referencyjny OSM; nie jest granicą prawną.';
         const marker = new this.maplibre.Marker({ element, anchor: 'center' }).setLngLat([lng, lat]).addTo(this.map);
         this.protectedMarkers.set(String(feature.id), marker);
-        this.protectedReferenceNames.add(String(referenceName));
       }
     } catch (error) {
       this.lastError = error;
@@ -485,11 +551,23 @@ export class MapLibreAtlasCityAdapter {
         this.lastError = error;
       }
     }
-    const wanted = new Set(candidates.map(item => item.key));
+    const mobile = typeof window !== 'undefined' && window.matchMedia?.('(max-width: 760px)').matches;
+    const viewport = this.map.getCanvas?.();
+    const projected = candidates.map(item => {
+      const point = this.map.project?.([item.lng, item.lat]);
+      const width = Math.max(34, Math.min(mobile ? 150 : 190, item.name.length * (mobile ? 5.8 : 6.5) + 32));
+      return { ...item, x: point?.x, y: point?.y, width, height: mobile ? 24 : 27,
+        priority: item.kind === 'castle' ? 100 : item.kind === 'worship' ? 80 : item.kind === 'attraction' ? 60 : item.className === 'atlas-osm-place-label' ? 15 : 30 };
+    });
+    const visible = this.map.project ? selectVisibleAtlasLabels(projected, {
+      viewportWidth: viewport?.clientWidth || Infinity, viewportHeight: viewport?.clientHeight || Infinity, mobile: Boolean(mobile)
+    }) : candidates;
+    this.lastVisibleOsmLabelIds = visible.map(item => item.key);
+    const wanted = new Set(visible.map(item => item.key));
     for (const [key, marker] of this.markers) {
       if (!wanted.has(key)) { marker.remove(); this.markers.delete(key); }
     }
-    for (const item of candidates) {
+    for (const item of visible) {
       if (this.markers.has(item.key)) continue;
       const element = document.createElement('span');
       element.className = item.className;
@@ -510,6 +588,63 @@ export class MapLibreAtlasCityAdapter {
     }
   }
 
+  async loadLandmarkImages() {
+    if (!this.map || this.disposed || this.landmarkImagesLoading) return;
+    this.landmarkImagesLoading = true;
+    try {
+      for (const landmark of ATLAS_LANDMARKS) {
+        if (this.disposed || !this.map) return;
+        if (this.map.hasImage?.(landmark.assetId)) continue;
+        const response = await fetch(`/${landmark.assetPath}`, { cache: 'force-cache' });
+        if (!response.ok) throw new Error(`Landmark artwork ${landmark.id} returned ${response.status}`);
+        const blob = await response.blob();
+        let image;
+        if (typeof createImageBitmap === 'function') {
+          try { image = await createImageBitmap(blob); }
+          catch { image = await this.decodeLandmarkImage(URL.createObjectURL(blob)); }
+        } else image = await this.decodeLandmarkImage(URL.createObjectURL(blob));
+        if (this.disposed || !this.map) { image.close?.(); return; }
+        this.map.addImage(landmark.assetId, image, { pixelRatio: 2, sdf: false });
+      }
+      this.landmarkImagesReady = true;
+    } catch (error) {
+      this.lastError = error;
+    } finally {
+      this.landmarkImagesLoading = false;
+    }
+  }
+
+  decodeLandmarkImage(source) {
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      const objectUrl = source;
+      image.onload = () => { URL.revokeObjectURL(objectUrl); resolve(image); };
+      image.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('Could not decode local Atlas landmark artwork.')); };
+      image.src = source;
+    });
+  }
+
+  showLandmarkInspector(landmark) {
+    const container = this.map?.getContainer?.();
+    if (!container || typeof document === 'undefined') return;
+    this.landmarkInspector?.remove();
+    const panel = document.createElement('section');
+    panel.className = 'atlas-landmark-inspector';
+    panel.setAttribute('aria-label', `Informacje o obiekcie: ${landmark.name}`);
+    const title = document.createElement('strong');
+    title.textContent = landmark.name;
+    const description = document.createElement('p');
+    description.textContent = 'Autorska ilustracja zakotwiczona w lokalizacji obiektu. Nie jest dokładną rekonstrukcją ani granicą ochrony.';
+    const close = document.createElement('button');
+    close.type = 'button'; close.className = 'atlas-landmark-inspector__close';
+    close.setAttribute('aria-label', 'Zamknij informacje o obiekcie'); close.textContent = '×';
+    close.addEventListener('click', () => { panel.remove(); if (this.landmarkInspector === panel) this.landmarkInspector = null; });
+    panel.append(title, close, description);
+    container.append(panel);
+    this.landmarkInspector = panel;
+    this.onLandmarkSelect?.(landmark);
+  }
+
   getCamera() {
     if (!this.map) return null;
     const center = this.map.getCenter();
@@ -527,6 +662,7 @@ export class MapLibreAtlasCityAdapter {
     this.markers.clear();
     for (const marker of this.protectedMarkers.values()) marker.remove();
     this.protectedMarkers.clear();
+    this.landmarkInspector?.remove(); this.landmarkInspector = null;
     for (const entry of this.vehicleMarkers.values()) entry.marker.remove();
     this.vehicleMarkers.clear();
     const map = this.map;

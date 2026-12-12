@@ -1,0 +1,48 @@
+{
+  "campaign": "Kraków (new campaign, normal UI)",
+  "lineId": "line-1",
+  "selectedStopIds": [
+    "swiatniki",
+    "kurdwanow"
+  ],
+  "routeCoordinateCount": 425,
+  "geometryMatchesSavedCampaign": true,
+  "selectedRouteMatchesLineInspector": true,
+  "localOsmCityData": {
+    "greenSpaceFeatures": 662,
+    "illustrativeBuildings": 1733,
+    "buildingRefreshStats": {
+      "viewportCacheHits": 1,
+      "lowZoomSkips": 1,
+      "sourceQueries": 1,
+      "rawFeatures": 8783,
+      "duplicateFeatures": 79,
+      "geometryProcessed": 8783,
+      "visibleFeatures": 8704,
+      "sourceUpdates": 1,
+      "lastDurationMs": 291.5,
+      "lastWallDurationMs": 3475.699999988079
+    }
+  },
+  "elapsedMinutes": 144,
+  "performance": {
+    "sampleWindowMs": 1205,
+    "renderedFrames": 69,
+    "frameIntervalMedianMs": 16.7,
+    "frameIntervalP95Ms": 16.8,
+    "browserHeapUsedMb": 77.6
+  },
+  "liveVehicleIds": [
+    "vehicle:line-1:0",
+    "vehicle:line-1:1"
+  ],
+  "markerCoordinatesMatchTransitFeatures": true,
+  "vehicleMarkerDisplay": {
+    "x": 639,
+    "y": 463,
+    "width": 34,
+    "height": 40,
+    "display": "grid",
+    "bodyColor": "rgb(54, 140, 160)"
+  }
+}

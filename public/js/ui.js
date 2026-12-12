@@ -272,10 +272,14 @@ export class UI {
         return;
       }
       if (action === 'select-line') {
-        this.selectedLineId = this.selectedLineId === line ? null : line;
+        this.selectedLineId = line;
         if (this.game.state.carried > 0 && this.selectedLineId) this.game.markTutorialAction('fleetDetails');
         this.renderNetwork();
         this.map.highlightLine?.(this.selectedLineId);
+        if (this.selectedLineId) {
+          this.openPanel();
+          this.later(() => $('#lineDetail').scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 60);
+        }
         return;
       }
       if (action === 'stop-up' || action === 'stop-down') {
@@ -1621,6 +1625,12 @@ export class UI {
       return `<button type="button" class="line-item ${line.id === this.selectedLineId ? 'selected' : ''} ${finite(stats.load) > .9 ? 'busy' : ''}" data-action="select-line" data-line="${escapeHtml(line.id)}" style="--transport:${line.color || type.color}" aria-expanded="${line.id === this.selectedLineId}"><b class="line-badge">${escapeHtml(line.name || `${type.short}${index + 1}`)}</b><span class="line-item-copy"><strong>${escapeHtml(from?.name)} → ${escapeHtml(to?.name)}</strong><small>${line.stops.length} przyst. · ${line.vehicles} poj. · ${decimal(finite(stats.load) * 100)}% zajętości</small></span><span class="line-profit ${finite(stats.balancePerHour) < 0 ? 'negative' : 'positive'}">${money(stats.balancePerHour)}<small>/ h</small></span></button>`;
     }).join('') : state.lines.length ? '<p class="empty-state">Brak linii dla wybranego filtra.</p>' : '<p class="empty-state">Pierwsza linia nada miastu rytm.<br>Wybierz połączenie dowozowe i zaplanuj trasę.</p>');
     this.renderDetails();
+    const networkSection = $('.network-section');
+    const lineDetail = $('#lineDetail');
+    const lineList = $('#lineList');
+    const inspectorSlot = $('#atlasLineInspectorSlot');
+    if (this.selectedLineId && inspectorSlot) inspectorSlot.append(lineDetail);
+    else networkSection.append(lineDetail);
     this.renderOperationsDashboard();
   }
 
@@ -1637,7 +1647,7 @@ export class UI {
     const metrics = lineMetrics(line, city, clock.minuteOfDay,
       { events: state.cityEvents || [], elapsedMinutes: state.elapsedMinutes, serviceDayType: clock.dayType });
     if (this.detailLineId !== line.id) {
-      container.innerHTML = `<div class="detail-heading"><span class="section-kicker">Szczegóły linii</span><strong data-detail="name"></strong></div><p class="detail-route" data-detail="route"></p><dl class="detail-stats"><div><dt>Długość</dt><dd data-detail="distance"></dd></div><div><dt>Przejazd w jedną stronę</dt><dd data-detail="travel"></dd></div><div><dt>Wpływy / h</dt><dd class="positive" data-detail="revenue"></dd></div><div><dt>Koszt / h</dt><dd data-detail="cost"></dd></div><div><dt>Bilans / h</dt><dd data-detail="balance"></dd></div><div><dt>Dotacja pasażerokm</dt><dd data-detail="subsidy"></dd></div><div><dt>Przewozy od przebudowy</dt><dd data-detail="carried"></dd></div><div><dt>Średni czas oczekiwania</dt><dd data-detail="wait"></dd></div><div><dt>Kolejka tej linii</dt><dd data-detail="waiting"></dd></div><div><dt>Wykorzystanie floty</dt><dd data-detail="vehicles"></dd></div></dl><div class="load-heading"><span>Wykorzystanie przepustowości</span><b data-detail="load"></b></div><div class="load-track"><i id="detailLoadBar"></i></div><p class="line-diagnosis" data-detail="diagnosis"></p><section class="timetable-control" aria-labelledby="timetableTitle"><div class="timetable-heading"><div><span class="section-kicker">Rozkład jazdy</span><strong id="timetableTitle">Częstotliwość w ciągu doby</strong></div><select data-timetable-profile data-line="${escapeHtml(line.id)}" aria-label="Gotowy profil rozkładu"></select></div><p class="timetable-current" data-current-period></p><p class="timetable-overview" data-detail="frequency"></p><div class="timetable-periods" data-timetable-periods></div><p class="timetable-capacity" data-timetable-capacity></p><button type="button" class="text-button timetable-restore" data-action="restore-timetable" data-line="${escapeHtml(line.id)}">Przywróć poprzednią konfigurację</button></section><div class="fleet-line-actions"><button type="button" data-action="unassign-vehicle" data-line="${escapeHtml(line.id)}">− Do rezerwy</button><button type="button" data-action="assign-vehicle" data-line="${escapeHtml(line.id)}">＋ Z rezerwy</button></div><button class="secondary-button" type="button" data-action="buy-vehicle" data-line="${escapeHtml(line.id)}" id="buyVehicleButton"></button><div class="line-actions"><button type="button" data-action="edit-line" data-line="${escapeHtml(line.id)}">${line.type === 'tram' ? 'Edytuj przebieg torów' : 'Edytuj przystanki'}</button><button type="button" class="danger-button" data-action="delete-line" data-line="${escapeHtml(line.id)}">Usuń linię</button></div>`;
+      container.innerHTML = `<header class="line-inspector-hero"><span class="line-inspector-mode" data-detail="transport-type"></span><div class="line-inspector-title"><span class="section-kicker">Inspektor linii</span><strong data-detail="name"></strong></div><span class="line-inspector-load" data-detail="hero-load"></span></header><p class="detail-route" data-detail="route"></p><ol class="line-route-stops" data-detail="route-stops" aria-label="Kolejność przystanków"></ol><div class="line-inspector-kpis"><div><span>Przewozy</span><strong data-detail="carried"></strong></div><div><span>Flota</span><strong data-detail="vehicles"></strong></div><div><span>Bilans / h</span><strong data-detail="balance"></strong></div></div><dl class="detail-stats"><div><dt>Długość</dt><dd data-detail="distance"></dd></div><div><dt>Przejazd w jedną stronę</dt><dd data-detail="travel"></dd></div><div><dt>Wpływy / h</dt><dd class="positive" data-detail="revenue"></dd></div><div><dt>Koszt / h</dt><dd data-detail="cost"></dd></div><div><dt>Dotacja pasażerokm</dt><dd data-detail="subsidy"></dd></div><div><dt>Średni czas oczekiwania</dt><dd data-detail="wait"></dd></div><div><dt>Kolejka tej linii</dt><dd data-detail="waiting"></dd></div></dl><div class="load-heading"><span>Wykorzystanie przepustowości</span><b data-detail="load"></b></div><div class="load-track"><i id="detailLoadBar"></i></div><p class="line-diagnosis" data-detail="diagnosis"></p><section class="timetable-control" aria-labelledby="timetableTitle"><div class="timetable-heading"><div><span class="section-kicker">Rozkład jazdy</span><strong id="timetableTitle">Częstotliwość w ciągu doby</strong></div><select data-timetable-profile data-line="${escapeHtml(line.id)}" aria-label="Gotowy profil rozkładu"></select></div><p class="timetable-current" data-current-period></p><p class="timetable-overview" data-detail="frequency"></p><div class="timetable-periods" data-timetable-periods></div><p class="timetable-capacity" data-timetable-capacity></p><button type="button" class="text-button timetable-restore" data-action="restore-timetable" data-line="${escapeHtml(line.id)}">Przywróć poprzednią konfigurację</button></section><div class="fleet-line-actions"><button type="button" data-action="unassign-vehicle" data-line="${escapeHtml(line.id)}">− Do rezerwy</button><button type="button" data-action="assign-vehicle" data-line="${escapeHtml(line.id)}">＋ Z rezerwy</button></div><button class="secondary-button" type="button" data-action="buy-vehicle" data-line="${escapeHtml(line.id)}" id="buyVehicleButton"></button><div class="line-actions"><button type="button" data-action="edit-line" data-line="${escapeHtml(line.id)}">${line.type === 'tram' ? 'Edytuj przebieg torów' : 'Edytuj przystanki'}</button><button type="button" class="danger-button" data-action="delete-line" data-line="${escapeHtml(line.id)}">Usuń linię</button></div>`;
       container.insertAdjacentHTML('beforeend', `<section class="line-stop-insert" aria-label="Wstaw przystanek do istniejącej linii"><strong>Wstaw przystanek na odcinku</strong><label>Odcinek<select data-edit-segment aria-label="Wybierz sąsiedni odcinek"></select></label><label>Przystanek<select data-edit-stop aria-label="Wybierz odkryty przystanek"></select></label><button type="button" class="secondary-button" data-action="insert-stop-line" data-line="${escapeHtml(line.id)}">Pokaż podgląd zmiany</button><small>Wstawienie pozostaje wersją roboczą. Koszt zostanie pobrany dopiero po zatwierdzeniu przebudowy.</small></section>`);
       this.detailLineId = line.id;
     }
@@ -1659,7 +1669,9 @@ export class UI {
     }
     const values = {
       name: `${line.name || type.name} · ${type.name}`,
+      'transport-type': line.type === 'tram' ? 'TRAMWAJ' : 'AUTOBUS',
       route: line.stops.map(id => city.points.find(point => point.id === id)?.name || id).join(' → '),
+      'hero-load': `${decimal(finite(stats.load) * 100)}% obciążenia`,
       distance: `${decimal(line.distanceKm)} km`, travel: `${decimal(metrics.travelMinutes)} min`,
       revenue: money(stats.revenuePerHour), cost: money(stats.costPerHour), balance: money(stats.balancePerHour),
       carried: formatNumber(stats.carried), wait: `${decimal(stats.avgWaitMinutes)} min`, waiting: `${formatNumber(stats.waiting)} os.`,
@@ -1670,6 +1682,21 @@ export class UI {
       diagnosis: this.lineDiagnosis(line, metrics)
     };
     Object.entries(values).forEach(([key, value]) => { const element = container.querySelector(`[data-detail="${key}"]`); if (element.textContent !== value) element.textContent = value; });
+    const routeStops = container.querySelector('[data-detail="route-stops"]');
+    const stopMarkup = line.stops.map((id, index) => {
+      const name = city.points.find(point => point.id === id)?.name || id;
+      return `<li><span>${index + 1}</span><b title="${escapeHtml(name)}">${escapeHtml(name)}</b></li>`;
+    }).join('');
+    if (routeStops.dataset.signature !== stopMarkup) { routeStops.innerHTML = stopMarkup; routeStops.dataset.signature = stopMarkup; }
+    const heroLoad = container.querySelector('[data-detail="hero-load"]');
+    heroLoad.dataset.busy = String(finite(stats.load) > .9);
+    const heroCarried = container.querySelector('.line-inspector-kpis [data-detail="carried"]');
+    const heroFleet = container.querySelector('.line-inspector-kpis [data-detail="vehicles"]');
+    const heroBalance = container.querySelector('.line-inspector-kpis [data-detail="balance"]');
+    heroCarried.textContent = values.carried;
+    heroFleet.textContent = values.vehicles;
+    heroBalance.textContent = values.balance;
+    heroBalance.className = finite(stats.balancePerHour) < 0 ? 'negative' : 'positive';
     container.querySelector('[data-detail="balance"]').className = finite(stats.balancePerHour) < 0 ? 'negative' : 'positive';
     $('#detailLoadBar').style.width = `${Math.min(100, finite(stats.load) * 100)}%`;
     $('#detailLoadBar').classList.toggle('busy', finite(stats.load) > .9);

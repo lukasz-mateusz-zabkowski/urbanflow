@@ -6,6 +6,8 @@ import { PMTiles } from 'pmtiles';
 import { GameMap } from '../public/js/map.js';
 import {
   MapLibreAtlasCityAdapter,
+  ATLAS_LANDMARKS,
+  selectVisibleAtlasLabels,
   atlasBuildingIllustrativeHeight,
   atlasBuildingPaletteIndex,
   buildAtlasCityStyle,
@@ -15,7 +17,7 @@ import {
 test('versioned local Krakow PMTiles payload matches its manifest checksum and licensing metadata', async () => {
   const packageInfo = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const lockInfo = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
-  assert.equal(packageInfo.version, '2.10.3-alpha');
+  assert.equal(packageInfo.version, '2.10.4-alpha');
   assert.equal(lockInfo.packages[''].version, packageInfo.version);
   const manifest = JSON.parse(await readFile(new URL('../public/data/atlas-city/manifest.json', import.meta.url), 'utf8'));
   const tileArchive = await readFile(new URL('../public/data/atlas-city/krakow-shortbread.pmtiles', import.meta.url));
@@ -28,11 +30,90 @@ test('versioned local Krakow PMTiles payload matches its manifest checksum and l
   assert.ok(manifest.license.includes('ODbL'));
 });
 
-test('2.10.3 invalidates cached application and renderer bundle URLs', async () => {
+test('2.10.4 invalidates cached application and renderer bundle URLs', async () => {
   const main = await readFile(new URL('../public/js/main.js', import.meta.url), 'utf8');
   const index = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-  assert.match(main, /atlas-maplibre\.js\?v=2103/);
-  assert.match(index, /main\.js\?v=31/);
+  assert.match(main, /atlas-maplibre\.js\?v=2104/);
+  assert.match(index, /main\.js\?v=32/);
+});
+
+test('Krakow landmark register uses stable OSM-linked locations and original illustrated assets', async () => {
+  assert.deepEqual(ATLAS_LANDMARKS.map(item => item.id), ['wawel', 'sukiennice', 'st-marys', 'main-market-ensemble']);
+  assert.ok(ATLAS_LANDMARKS.every(item => Number.isFinite(item.location[0]) && Number.isFinite(item.location[1])));
+  assert.ok(ATLAS_LANDMARKS.every(item => (item.osmRef || item.wikidata || item.id === 'main-market-ensemble') && item.assetId && item.protectionStatus && item.geometrySource && item.license));
+  const assetContents = await Promise.all(ATLAS_LANDMARKS.map(item => readFile(new URL(`../public/${item.assetPath}`, import.meta.url), 'utf8')));
+  assert.ok(assetContents.every(svg => svg.includes('<svg') && svg.includes('<path')));
+  assert.ok(assetContents[0].includes('tower') || assetContents[0].includes('castle'));
+  assert.ok(assetContents[1].includes('cloth-hall'));
+  assert.ok(assetContents[2].includes('twin-spires'));
+  const style = buildAtlasCityStyle('http://127.0.0.1:3106/data/atlas-city/krakow-shortbread.pmtiles');
+  assert.equal(style.sources['atlas-landmarks'].type, 'geojson');
+  assert.ok(style.layers.some(layer => layer.id === 'atlas-landmark-illustrations' && layer.type === 'symbol'));
+  const landmarkLayer = style.layers.find(layer => layer.id === 'atlas-landmark-illustrations');
+  assert.deepEqual(landmarkLayer.layout['icon-size'], ['interpolate', ['linear'], ['zoom'], 13.4, 0.16, 15, 0.48, 17, 0.82]);
+  assert.equal(landmarkLayer.layout['icon-allow-overlap'], true, 'landmark art must remain visible above ordinary map symbols');
+  assert.ok(style.layers.some(layer => layer.id === 'atlas-landmark-names' && layer.type === 'symbol'));
+  assert.deepEqual(style.layers.find(layer => layer.id === 'atlas-buildings-ground').paint['fill-pattern'], ['match', ['get', 'atlasRoofPattern'], 'terracotta', 'atlas-roof-terracotta', 'slate', 'atlas-roof-slate', 'atlas-roof-stone']);
+  const register = JSON.parse(await readFile(new URL('../public/data/atlas-city/landmarks.json', import.meta.url), 'utf8'));
+  assert.deepEqual(register.features.map(feature => feature.id), ATLAS_LANDMARKS.map(item => item.id));
+  assert.deepEqual(register.features.map(feature => feature.geometry.coordinates), ATLAS_LANDMARKS.map(item => item.location));
+  assert.ok(register.features.every(feature => feature.properties.illustrativeOnly === true));
+});
+
+test('mobile label collision selector keeps priority landmarks and removes overlapping lower-priority OSM labels', () => {
+  const candidates = [
+    { id: 'wawel', x: 120, y: 120, width: 96, height: 24, priority: 100, kind: 'landmark' },
+    { id: 'street-name-a', x: 128, y: 121, width: 106, height: 24, priority: 10, kind: 'place' },
+    { id: 'market', x: 260, y: 120, width: 84, height: 24, priority: 90, kind: 'landmark' }
+  ];
+  const visible = selectVisibleAtlasLabels(candidates, { viewportWidth: 360, viewportHeight: 800, mobile: true });
+  assert.deepEqual(visible.map(item => item.id), ['wawel', 'market']);
+  assert.deepEqual(selectVisibleAtlasLabels(candidates, { viewportWidth: 360, viewportHeight: 800, mobile: true }), visible, 'layout is deterministic');
+});
+
+test('landmark SVG assets are loaded into MapLibre images without creating per-landmark map markers', async () => {
+  const previousFetch = globalThis.fetch;
+  const previousBitmap = globalThis.createImageBitmap;
+  const added = [];
+  const adapter = Object.create(MapLibreAtlasCityAdapter.prototype);
+  Object.assign(adapter, { map: { addImage: (...args) => added.push(args), hasImage: () => false }, disposed: false, landmarkImagesLoading: false });
+  globalThis.fetch = async url => ({ ok: String(url).includes('/assets/atlas/landmarks/'), status: 200, blob: async () => ({ url }) });
+  globalThis.createImageBitmap = async blob => ({ source: blob.url, width: 520, height: 420, close() {} });
+  try {
+    await adapter.loadLandmarkImages();
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousBitmap === undefined) delete globalThis.createImageBitmap;
+    else globalThis.createImageBitmap = previousBitmap;
+  }
+  assert.equal(added.length, 4);
+  assert.deepEqual(added.map(([id]) => id), ATLAS_LANDMARKS.map(item => item.assetId));
+  assert.ok(added.every(([, bitmap, options]) => bitmap.width > 0 && options.pixelRatio === 2));
+  assert.equal(adapter.landmarkImagesReady, true);
+});
+
+test('landmark image loader falls back to HTMLImage decoding when SVG ImageBitmap decoding is unsupported', async () => {
+  const previousFetch = globalThis.fetch;
+  const previousBitmap = globalThis.createImageBitmap;
+  const previousImage = globalThis.Image;
+  const added = [];
+  class MockImage {
+    constructor() { this.width = 520; this.height = 420; }
+    set src(value) { this.source = value; queueMicrotask(() => this.onload?.()); }
+  }
+  const adapter = Object.create(MapLibreAtlasCityAdapter.prototype);
+  Object.assign(adapter, { map: { addImage: (...args) => added.push(args), hasImage: () => false }, disposed: false, landmarkImagesLoading: false });
+  globalThis.fetch = async () => ({ ok: true, blob: async () => new Blob(['<svg/>'], { type: 'image/svg+xml' }) });
+  globalThis.createImageBitmap = async () => { throw new Error('SVG source image could not be decoded'); };
+  globalThis.Image = MockImage;
+  try { await adapter.loadLandmarkImages(); }
+  finally {
+    globalThis.fetch = previousFetch;
+    if (previousBitmap === undefined) delete globalThis.createImageBitmap; else globalThis.createImageBitmap = previousBitmap;
+    if (previousImage === undefined) delete globalThis.Image; else globalThis.Image = previousImage;
+  }
+  assert.equal(added.length, 4);
+  assert.equal(adapter.landmarkImagesReady, true);
 });
 
 test('Atlas City style uses local OSM geometry, differentiated illustrative building forms, and source-independent heritage references', async () => {
@@ -93,9 +174,9 @@ test('Atlas City installs a repeatable green canopy pattern only over OSM green-
   const canopyImage = calls.find(call => call[0] === 'image' && call[1] === 'atlas-green-canopy');
   const canopyLayer = calls.find(call => call[0] === 'layer' && call[1]?.id === 'osm-land-canopy');
   assert.ok(canopyImage, 'the renderer registers a small repeatable texture without adding DOM tree markers');
-  assert.equal(canopyImage[2].width, 48);
-  assert.equal(canopyImage[2].height, 48);
-  assert.equal(canopyImage[2].data.length, 48 * 48 * 4);
+  assert.equal(canopyImage[2].width, 64);
+  assert.equal(canopyImage[2].height, 64);
+  assert.equal(canopyImage[2].data.length, 64 * 64 * 4);
   assert.ok(canopyLayer, 'the patterned overlay uses the real OSM land source');
   assert.equal(canopyLayer[1].source, 'osm');
   assert.equal(canopyLayer[1]['source-layer'], 'land');

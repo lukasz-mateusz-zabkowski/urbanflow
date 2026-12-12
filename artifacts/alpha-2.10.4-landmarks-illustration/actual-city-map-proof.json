@@ -1,0 +1,12 @@
+{
+  "visibleOsmBuildingFootprints": 5005,
+  "protectedReferenceAnchors": 1,
+  "camera": {
+    "center": [
+      19.9372,
+      50.0614
+    ],
+    "zoom": 15.4,
+    "pitch": 30
+  }
+}

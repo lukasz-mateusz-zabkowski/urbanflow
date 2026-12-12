@@ -1,0 +1,25 @@
+{
+  "type": "FeatureCollection",
+  "name": "UrbanFlow illustrative landmark registry",
+  "metadata": {
+    "version": 1,
+    "purpose": "Geographic anchors for original illustrative artwork; never a source of building footprint geometry or legal protection boundaries.",
+    "osmDataVersion": "bbbike-cracow-2026-11-29",
+    "sourceGeometryModified": false,
+    "artworkLicense": "Original UrbanFlow project SVG artwork; no reference screenshots or third-party building images are embedded.",
+    "osmAttribution": "© OpenStreetMap contributors, ODbL 1.0",
+    "coordinateSources": [
+      "Wawel: local OSM Shortbread extract, POI representative point and relation 2270819.",
+      "Sukiennice: Wikidata Q1072350 coordinate location (retrieved 2026-12-12).",
+      "St Mary's Basilica: Wikidata Q1143171 coordinate location (retrieved 2026-12-12).",
+      "Main Market: local OSM place_labels representative point; not an area boundary."
+    ],
+    "protectionNote": "Heritage status describes catalogued designation only. No legal protected-area polygon is included. Missing OSM heritage tags do not imply that a real building is unprotected."
+  },
+  "features": [
+    { "type": "Feature", "id": "wawel", "properties": { "name": "Wawel", "assetId": "atlas-landmark-wawel", "assetPath": "/assets/atlas/landmarks/wawel.svg", "osmRef": "relation/2270819", "wikidata": "Q18820", "orientation": 0, "iconSizeStops": [[13, 0.19], [15, 0.34], [17, 0.58]], "geometrySource": "OSM representative point from committed local extract", "protectionStatus": "designated-historic-site", "illustrativeOnly": true, "license": "Original UrbanFlow SVG; OSM data ODbL 1.0", "description": "Illustrative castle ensemble, not a reconstruction or legal boundary." }, "geometry": { "type": "Point", "coordinates": [19.93470311164856, 50.0537944561995] } },
+    { "type": "Feature", "id": "sukiennice", "properties": { "name": "Sukiennice", "assetId": "atlas-landmark-sukiennice", "assetPath": "/assets/atlas/landmarks/sukiennice.svg", "osmRef": null, "wikidata": "Q1072350", "orientation": 0, "iconSizeStops": [[13, 0.16], [15, 0.32], [17, 0.54]], "geometrySource": "Wikidata representative coordinate; OSM building footprint is independently preserved", "protectionStatus": "designated-historic-site", "illustrativeOnly": true, "license": "Original UrbanFlow SVG; OSM data ODbL 1.0", "description": "Illustrative elongated cloth-hall massing with arcade; not a measured model." }, "geometry": { "type": "Point", "coordinates": [19.93738389, 50.06167806] } },
+    { "type": "Feature", "id": "st-marys", "properties": { "name": "Bazylika Mariacka", "assetId": "atlas-landmark-st-marys", "assetPath": "/assets/atlas/landmarks/st-marys.svg", "osmRef": null, "wikidata": "Q1143171", "orientation": 0, "iconSizeStops": [[13, 0.16], [15, 0.34], [17, 0.56]], "geometrySource": "Wikidata representative coordinate; OSM building footprint is independently preserved", "protectionStatus": "designated-historic-site", "illustrativeOnly": true, "license": "Original UrbanFlow SVG; OSM data ODbL 1.0", "description": "Illustrative Gothic basilica silhouette with unequal twin towers; not a measured model." }, "geometry": { "type": "Point", "coordinates": [19.939444, 50.061667] } },
+    { "type": "Feature", "id": "main-market-ensemble", "properties": { "name": "Rynek Główny", "assetId": "atlas-landmark-main-market", "assetPath": "/assets/atlas/landmarks/main-market.svg", "osmRef": null, "wikidata": null, "orientation": 0, "iconSizeStops": [[12, 0.12], [14, 0.22], [16, 0.36]], "geometrySource": "OSM place-label representative point; not a legal or surveyed market boundary", "protectionStatus": "reference-only", "illustrativeOnly": true, "license": "Original UrbanFlow SVG; OSM data ODbL 1.0", "description": "Schematic square ensemble; not a building footprint composite." }, "geometry": { "type": "Point", "coordinates": [19.9372, 50.0614] } }
+  ]
+}

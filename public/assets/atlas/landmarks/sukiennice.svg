@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="120" viewBox="0 0 260 120" role="img" aria-labelledby="title desc">
+  <title id="title">Ilustracyjna bryła Sukiennic</title><desc id="desc">Podłużna cloth-hall hala z arkadami, attyką i centralnym akcentem wieżowym; proporcje ilustracyjne.</desc>
+  <defs><filter id="s" x="-15%" y="-20%" width="130%" height="150%"><feGaussianBlur in="SourceAlpha" stdDeviation="2.5"/><feOffset dy="3"/><feComponentTransfer><feFuncA type="linear" slope=".2"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+  <ellipse cx="130" cy="101" rx="119" ry="9" fill="#725d48" opacity=".23"/>
+  <path d="M15 90V52l18-20 18 20v38M209 90V52l18-20 18 20v38" fill="#d7b986" stroke="#896c4a" stroke-width="3"/>
+  <path d="M28 52Q130 39 232 52V91H28Z" fill="#ead5aa" stroke="#8e704d" stroke-width="3" filter="url(#s)"/>
+  <path d="M25 51 38 25h184l13 26-18-5-13 6-16-5-17 5-18-5-17 5-18-5-17 5-18-5-17 5-17-5-18 5Z" fill="#69866c" stroke="#4e6d5b" stroke-width="3"/>
+  <path d="M40 43h180M53 51l6-15m20 15 5-17m20 17 4-18m21 18 1-19m22 19-2-18m22 18-5-17m21 17-7-16" fill="none" stroke="#b9c9a0" stroke-width="3"/>
+  <path d="M111 41V24l19-17 19 17v18" fill="#d7bf96" stroke="#896c4a" stroke-width="3"/>
+  <path d="M112 24h36l-18-18Z" fill="#a9583e" stroke="#794639" stroke-width="2"/>
+  <path d="M119 28h20v13h-20Z" fill="#849887" stroke="#f5e7c7" stroke-width="2"/>
+  <path d="M35 90h190v9H35Z" fill="#c39e69" stroke="#896c4a" stroke-width="2"/>
+  <g fill="#f7edcf" stroke="#a7865b" stroke-width="2"><path d="M42 88V68q9-18 18 0v20ZM70 88V67q9-18 18 0v21ZM98 88V66q9-19 18 0v22ZM126 88V65q9-19 18 0v23ZM154 88V66q9-19 18 0v22ZM182 88V67q9-18 18 0v21ZM210 88V68q7-17 14 0v20Z"/></g>
+  <path d="M42 61h176" stroke="#fff0c8" stroke-width="3"/>
+</svg>

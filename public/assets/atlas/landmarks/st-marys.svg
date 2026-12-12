@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="210" viewBox="0 0 180 210" role="img" aria-labelledby="title desc">
+  <title id="title">Ilustracyjna sylweta Bazyliki Mariackiej</title><desc id="desc">Gotycka ceglana bazylika z twin-spires, dwiema nierównymi wieżami i stromymi hełmami; ilustracja, nie rekonstrukcja.</desc>
+  <defs><filter id="s" x="-20%" y="-15%" width="140%" height="140%"><feGaussianBlur in="SourceAlpha" stdDeviation="2.5"/><feOffset dy="4"/><feComponentTransfer><feFuncA type="linear" slope=".2"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+  <ellipse cx="90" cy="195" rx="73" ry="10" fill="#725d48" opacity=".24"/>
+  <path d="M48 190V111q42-45 84 0v79Z" fill="#c97e59" stroke="#754b3c" stroke-width="4" filter="url(#s)"/>
+  <path d="M44 113q46-57 92 0l-8 7q-38-43-76 0Z" fill="#9c5e48" stroke="#734638" stroke-width="3"/>
+  <path d="M19 190V50h38v140ZM122 190V74h40v116Z" fill="#b96e50" stroke="#754b3c" stroke-width="4"/>
+  <path d="M17 51 38 5 59 51l-9-5-12-26-12 26ZM120 75l22-50 23 50-10-6-13-29-13 29Z" fill="#5b625e" stroke="#343f3b" stroke-width="3"/>
+  <path d="M38 5V0M142 25V16" stroke="#dbbd73" stroke-width="3"/>
+  <path d="M30 69h16v33H30ZM133 94h17v27h-17ZM67 120h13v30H67ZM101 120h13v30h-13ZM76 160q14-26 28 0v30H76Z" fill="#e9d8b3" stroke="#754b3c" stroke-width="3"/>
+  <path d="M21 57h34M124 82h36M53 110h74" stroke="#edc18b" stroke-width="3"/>
+  <path d="M25 77h25M129 103h25M67 130h13M101 130h13" stroke="#f2d5a5" stroke-width="2"/>
+  <circle cx="38" cy="55" r="8" fill="#dcbf78" stroke="#71473a" stroke-width="2"/>
+  <path d="M39 48v14m-6-7h12" stroke="#71473a" stroke-width="1.5"/>
+</svg>

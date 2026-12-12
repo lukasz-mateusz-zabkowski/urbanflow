@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="112" viewBox="0 0 240 112" role="img" aria-labelledby="title desc">
+  <title id="title">Schematyczna sylweta zespołu Rynku Głównego</title><desc id="desc">Uproszczona kompozycja obrysów pierzei i wieży ratuszowej; schemat miejsca, nie geometria zabudowy.</desc>
+  <ellipse cx="120" cy="100" rx="109" ry="8" fill="#73634c" opacity=".17"/>
+  <g stroke="#8d7355" stroke-width="2.5">
+    <path d="M14 92V51l12-16 12 16v41ZM43 92V61l13-18 13 18v31ZM74 92V48l16-20 16 20v44Z" fill="#dfc49c"/>
+    <path d="M134 92V53l13-18 13 18v39ZM165 92V60l15-19 15 19v32ZM198 92V47l14-20 14 20v45Z" fill="#e8d2aa"/>
+    <path d="M13 51h26l-13-21ZM42 61h28L56 40ZM73 48h34L90 24ZM133 53h28l-14-23ZM164 60h31l-15-23ZM197 47h31l-16-25Z" fill="#9a6348"/>
+  </g>
+  <path d="M107 93V30h26v63Z" fill="#c7aa7b" stroke="#80694d" stroke-width="3"/>
+  <path d="M103 31h34L120 12Z" fill="#687b67" stroke="#475f53" stroke-width="2"/>
+  <path d="M112 21 120 3l8 18" fill="#8c5c46" stroke="#694735" stroke-width="2"/>
+  <path d="M119 3V0" stroke="#ddbd72" stroke-width="2"/>
+  <path d="M20 92h197" stroke="#fff1d2" stroke-width="4"/>
+  <path d="M22 80h8m23 0h8m25 0h9m51 0h9m23 0h9m25 0h8" stroke="#9b7552" stroke-width="2"/>
+</svg>

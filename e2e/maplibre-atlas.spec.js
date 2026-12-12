@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const output = join(process.cwd(), 'artifacts', 'alpha-2.10.3-visual-fidelity');
+const output = join(process.cwd(), 'artifacts', 'alpha-2.10.4-landmarks-illustration');
 const baseUrl = `http://127.0.0.1:${process.env.UF_TEST_PORT || '3140'}`;
 const fixtureTile = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#e9eee4"/></svg>';
 
@@ -57,7 +57,10 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.addInitScript(() => localStorage.clear());
   const errors = [];
+  const pmtilesStatuses = [];
   page.on('pageerror', error => errors.push(`${error.message}\n${error.stack || ''}`));
+  page.on('console', message => { if (message.type() === 'error') errors.push(`console: ${message.text()}`); });
+  page.on('response', response => { if (response.url().includes('krakow-shortbread.pmtiles')) pmtilesStatuses.push(response.status()); });
   await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ status: 200, contentType: 'image/svg+xml', body: fixtureTile }));
   await page.goto(`${baseUrl}/?atlasRenderer=dev`, { waitUntil: 'load' });
   await page.locator('#startKrakow').click();
@@ -84,9 +87,7 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
   // The vector preview intentionally belongs to the city/network workspace;
   // leave the normal planning workspace after committing the line.
   await page.locator('#atlasViewNav [data-action="atlas-view"][data-view="transport"]').click();
-  const pmtilesRange = page.waitForResponse(item => item.url().includes('krakow-shortbread.pmtiles') && item.status() === 206);
   await page.locator('#atlasRendererToggle').click();
-  await pmtilesRange;
   await expect(page.locator('#atlasVectorMap canvas')).toBeVisible();
   const rendererControlStyle = await page.locator('#atlasRendererToggle').evaluate(element => ({
     background: getComputedStyle(element).backgroundColor,
@@ -99,7 +100,23 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
     panel: getComputedStyle(document.querySelector('.build-panel')).backgroundColor
   }));
   expect(cityChrome).toEqual({ rootClass: true, statusbar: 'rgb(16, 51, 49)', panel: 'rgb(16, 51, 49)' });
-  await page.waitForFunction(() => window.__urbanflowAtlasVector?.loaded, null, { timeout: 20000 });
+  await page.waitForTimeout(5000);
+  const rendererDiagnostics = await page.evaluate(() => {
+    const adapter = window.__urbanflowAtlasVector;
+    return { loaded: adapter?.loaded, disposed: adapter?.disposed, error: adapter?.lastError?.message || null,
+      pmtilesRequests: performance.getEntriesByType('resource').filter(entry => entry.name.includes('krakow-shortbread.pmtiles')).map(entry => entry.name),
+      mapExists: Boolean(adapter?.map), imageReady: adapter?.landmarkImagesReady };
+  });
+  if (!rendererDiagnostics.loaded) throw new Error(`Atlas Vector failed to load: ${JSON.stringify({ rendererDiagnostics, errors })}`);
+  await expect.poll(() => pmtilesStatuses.includes(206)).toBe(true);
+  const landmarkDiagnostics = await page.evaluate(() => ({ ready: window.__urbanflowAtlasVector?.landmarkImagesReady,
+    loading: window.__urbanflowAtlasVector?.landmarkImagesLoading, error: window.__urbanflowAtlasVector?.lastError?.message || null }));
+  expect(landmarkDiagnostics, JSON.stringify(landmarkDiagnostics)).toMatchObject({ ready: true });
+  const registeredLandmarks = await page.evaluate(() => window.__urbanflowAtlasVector.fullStyle.sources['atlas-landmarks'].data.features.map(feature => feature.id));
+  expect(registeredLandmarks).toEqual(['wawel', 'sukiennice', 'st-marys', 'main-market-ensemble']);
+  for (const assetId of ['atlas-landmark-wawel', 'atlas-landmark-sukiennice', 'atlas-landmark-st-marys', 'atlas-landmark-main-market']) {
+    expect(await page.evaluate(id => window.__urbanflowAtlasVector.map.hasImage(id), assetId)).toBe(true);
+  }
   await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector?.map?.getLayer('osm-land-canopy')?.id || '')).toBe('osm-land-canopy');
   await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector?.pendingTransit.features.some(feature => feature.properties.featureType === 'line'))).toBe(true);
 
@@ -232,25 +249,57 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
   }, null, 2));
   await page.screenshot({ path: join(output, 'actual-krakow-campaign-bus-atlas-vector-1366x768.png'), animations: 'disabled' });
   const lineRow = page.locator('#lineList .line-item').first();
-  if ((await lineRow.getAttribute('aria-expanded')) !== 'true') await lineRow.click();
+  await lineRow.click();
   await expect(page.locator('#lineDetail')).toBeVisible();
   await page.locator('.build-panel').evaluate(element => { element.scrollTop = 0; });
   await expect(page.locator('#lineList .line-item.selected')).toHaveAttribute('data-line', campaignLine.id);
   await expect(page.locator('#lineDetail [data-action="edit-line"]')).toHaveAttribute('data-line', campaignLine.id);
+  await expect(page.locator('#lineDetail .line-inspector-hero')).toBeVisible();
+  await expect(page.locator('#lineDetail [data-detail="transport-type"]')).toHaveText('AUTOBUS');
+  await expect(page.locator('#lineDetail [data-detail="route-stops"] li')).toHaveCount(campaignLine.stops.length);
   const selectedLineLayout = await page.evaluate(() => ({
     inspectorTop: document.querySelector('#lineDetail').getBoundingClientRect().top,
     listTop: document.querySelector('#lineList').getBoundingClientRect().top,
     panelWidth: document.querySelector('.build-panel').getBoundingClientRect().width,
-    mapWidth: document.querySelector('#map').getBoundingClientRect().width
+    mapWidth: document.querySelector('#map').getBoundingClientRect().width,
+    panelOpen: document.querySelector('#buildPanel').classList.contains('open'),
+    inspectorSlot: document.querySelector('#lineDetail').parentElement.id
   }));
   expect(selectedLineLayout.inspectorTop).toBeLessThan(selectedLineLayout.listTop);
   expect(selectedLineLayout.panelWidth).toBeLessThanOrEqual(360);
   expect(selectedLineLayout.mapWidth).toBeGreaterThan(900);
+  expect(selectedLineLayout.panelOpen).toBe(true);
+  expect(selectedLineLayout.inspectorSlot).toBe('atlasLineInspectorSlot');
   await page.setViewportSize({ width: 1672, height: 941 });
   await page.evaluate(() => window.__urbanflowAtlasVector.resize());
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(output, 'actual-krakow-campaign-selected-line-1672x941.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => window.__urbanflowAtlasVector.resize());
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: join(output, 'actual-krakow-campaign-selected-line-mobile-390x844.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 1672, height: 941 });
+  await page.evaluate(() => window.__urbanflowAtlasVector.resize());
   await page.screenshot({ path: join(output, 'actual-atlas-city-gameplay-1672x941.png'), animations: 'disabled' });
+  await page.evaluate(() => window.__urbanflowAtlasVector.map.jumpTo({ center: [19.93738389, 50.06167806], zoom: 16.25, pitch: 32, bearing: -8 }));
+  await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector.map.queryRenderedFeatures({ layers: ['atlas-landmark-illustrations'] }).map(feature => feature.properties.id))).toContain('sukiennice');
+  await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector.map.queryRenderedFeatures({ layers: ['atlas-landmark-illustrations'] }).map(feature => feature.properties.id))).toContain('st-marys');
+  await page.waitForTimeout(450);
+  await page.screenshot({ path: join(output, 'actual-sukiennice-main-market-1672x941.png'), animations: 'disabled' });
+  await page.screenshot({ path: join(output, 'actual-st-marys-basilica-1672x941.png'), animations: 'disabled' });
+  const wawelPoint = await page.evaluate(() => {
+    const adapter = window.__urbanflowAtlasVector;
+    adapter.map.jumpTo({ center: [19.93470311164856, 50.0537944561995], zoom: 16.1, pitch: 28, bearing: -8 });
+    const projected = adapter.map.project([19.93470311164856, 50.0537944561995]);
+    return [projected.x, projected.y];
+  });
+  await page.waitForFunction(() => window.__urbanflowAtlasVector?.map?.isMoving() === false);
+  await expect.poll(() => page.evaluate(point => window.__urbanflowAtlasVector.map.queryRenderedFeatures(point, { layers: ['atlas-landmark-illustrations'] }).map(feature => feature.properties.id), wawelPoint)).toContain('wawel');
+  const vectorCanvasRect = await page.locator('#atlasVectorMap canvas').boundingBox();
+  await page.mouse.click(vectorCanvasRect.x + wawelPoint[0], vectorCanvasRect.y + wawelPoint[1]);
+  await expect(page.locator('.atlas-landmark-inspector')).toContainText('Wawel');
+  await page.screenshot({ path: join(output, 'actual-wawel-inspector-1672x941.png'), animations: 'disabled' });
+  await page.locator('.atlas-landmark-inspector__close').click();
   await page.evaluate(lineId => {
     const adapter = window.__urbanflowAtlasVector;
     const line = JSON.parse(localStorage.getItem('urbanflow.krakow.v2')).state.lines.find(item => item.id === lineId);
@@ -265,19 +314,26 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
   await page.screenshot({ path: join(output, 'actual-krakow-campaign-bus-atlas-vector-mobile-390x844.png'), animations: 'disabled' });
   await page.evaluate(() => window.__urbanflowAtlasVector.map.jumpTo({ center: [19.9347031, 50.0537945], zoom: 16 }));
   await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector?.visibleBuildingCount || 0)).toBeGreaterThan(0);
-  await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector?.protectedMarkers?.size || 0)).toBe(2);
+  await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector?.protectedMarkers?.size || 0)).toBe(1);
   const wawelLabels = await page.locator('.atlas-protected-anchor__label,.atlas-osm-heritage-label .atlas-osm-label-name').allTextContents();
-  expect(wawelLabels.filter(label => label.trim() === 'Zamek Wawel')).toHaveLength(1);
-  await expect(page.locator('.atlas-protected-anchor[data-osm-kind="castle"] .atlas-protected-anchor__mark')).toBeVisible();
+  expect(wawelLabels.filter(label => label.trim() === 'Zamek Wawel')).toHaveLength(0);
+  await expect(page.locator('.atlas-protected-anchor[data-osm-kind="quarter"] .atlas-protected-anchor__mark')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector.map.queryRenderedFeatures({ layers: ['atlas-landmark-illustrations'] }).map(feature => feature.properties.id))).toContain('wawel');
   await page.screenshot({ path: join(output, 'actual-krakow-wawel-old-town-390x844.png'), animations: 'disabled' });
-  await page.evaluate(() => window.__urbanflowAtlasVector.map.jumpTo({ center: [19.9372, 50.0614], zoom: 14.5, pitch: 30, bearing: -8 }));
+  await page.evaluate(() => window.__urbanflowAtlasVector.map.jumpTo({ center: [19.9372, 50.0614], zoom: 15.4, pitch: 30, bearing: -8 }));
   await page.waitForTimeout(700);
+  await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector.visibleBuildingCount || 0)).toBeGreaterThan(0);
   await page.screenshot({ path: join(output, 'actual-krakow-green-river-city-390x844.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 1672, height: 941 });
+  await page.evaluate(() => window.__urbanflowAtlasVector.resize());
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(output, 'actual-krakow-green-river-city-1672x941.png'), animations: 'disabled' });
   const cityProof = await page.evaluate(() => ({
     visibleOsmBuildingFootprints: window.__urbanflowAtlasVector.visibleBuildingCount,
     protectedReferenceAnchors: window.__urbanflowAtlasVector.protectedMarkers.size,
     camera: { center: window.__urbanflowAtlasVector.map.getCenter().toArray(), zoom: window.__urbanflowAtlasVector.map.getZoom(), pitch: window.__urbanflowAtlasVector.map.getPitch() }
   }));
+  expect(cityProof.visibleOsmBuildingFootprints).toBeGreaterThan(0);
   await writeFile(join(output, 'actual-city-map-proof.json'), JSON.stringify(cityProof, null, 2));
   expect(errors).toEqual([]);
 });
