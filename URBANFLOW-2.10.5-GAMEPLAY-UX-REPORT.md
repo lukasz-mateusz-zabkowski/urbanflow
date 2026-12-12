@@ -8,11 +8,12 @@
 
 - Baza implementacji: `0358cdfb95c922f79452ee69378502a84f80ec21`.
 - Pierwszy commit kandydata: `210cb24847d816145cfbdabe4756870baa6d436f`.
+- Commit raportu i wybranych dowodów: `c6ad86e695ea0f718c79cf396763c43c7b22e315`.
 - Wersja `package.json` i `/health`: `2.10.5-alpha`.
 - Gałąź robocza: `feature/alpha-2.10.5-unified-vector-gameplay`.
 - `main`, produkcja i Raspberry Pi nie były modyfikowane.
 - Lokalny kandydat działa pod `http://127.0.0.1:3122/`.
-- Lokalny `/health` potwierdzał commit `210cb24847d816145cfbdabe4756870baa6d436f` i środowisko `alpha-test`.
+- Po ostatnim restarcie lokalny `/health` potwierdza commit `c6ad86e695ea0f718c79cf396763c43c7b22e315` i środowisko `alpha-test`.
 
 ## Zaimplementowane
 
@@ -57,8 +58,9 @@ Wektorowe dane miasta pochodzą z zatwierdzonego, lokalnego ekstraktu PMTiles Sh
 | Rzeczywiste kafelki OSM | **16 unikalnych kafelków, 16 odpowiedzi HTTP 200, 0 błędów JS**; osobny test Leaflet online |
 | WebGL | test dotykowy sprawdził fallback Leaflet po utracie kontekstu WebGL |
 | CI push, commit `210cb24847d816145cfbdabe4756870baa6d436f` | **6/6 SUCCESS**: Node 18/20/22, browser-test, security-audit, container-health |
+| CI push, commit raportu/dowodów `c6ad86e695ea0f718c79cf396763c43c7b22e315` | **6/6 SUCCESS**: Node 18/20/22, browser-test, security-audit, container-health |
 
-Workflow: [GitHub Actions — Tests](https://github.com/lukasz-mateusz-zabkowski/urbanflow/actions/runs/48981740677). Wszystkie sześć zadań zakończyło się sukcesem dla SHA `210cb24847d816145cfbdabe4756870baa6d436f`.
+Workflowy: [implementacja — 6/6](https://github.com/lukasz-mateusz-zabkowski/urbanflow/actions/runs/48981740677) oraz [raport i dowody — 6/6](https://github.com/lukasz-mateusz-zabkowski/urbanflow/actions/runs/48982517505).
 
 ## Dowody ekranowe
 
@@ -79,6 +81,6 @@ Zrzut testowy z etykietą `ALPHA TEST · 2.10.4-alpha` pokazywał lokalny kandyd
 
 Najpierw dostarczyć trwałe edytowanie przebiegu autobusu przez waypointy powiązane z grafem i regresję dla konkretnej zapętlonej trasy. Następnie dodać grupowanie węzłów, test touch drag dla zmiany drogi oraz osobne testy stabilności animacji podczas pauzy, zmiany prędkości i powrotu z ukrytej karty. Dopiero po tych pracach ponowić ocenę pełnego zakresu 2.10.5.
 
-## CI końcowego commita dokumentacji i dowodów
+## CI końcowego commita raportu i dowodów
 
-Ten raport i wybrane zrzuty zostały dodane po zielonym CI implementacyjnego commita. Wysłanie ich tworzy nowy SHA i uruchamia osobny workflow; końcowy status tego workflow należy sprawdzić dla dokładnego SHA dokumentacyjnego przed ogłoszeniem gotowości całej gałęzi.
+Commit `c6ad86e695ea0f718c79cf396763c43c7b22e315` zawiera wyłącznie raport oraz zrzuty. Jego własny workflow zakończył się wynikiem 6/6 SUCCESS. Jeżeli raport zostanie później zmieniony, nowy SHA wymaga osobnego sprawdzenia CI.
