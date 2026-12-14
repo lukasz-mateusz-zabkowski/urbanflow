@@ -88,6 +88,8 @@ export class UI {
     this.dismissedHints = new Set();
     this.activeHintId = null;
     this.selectedLineId = null;
+    this.routeEditingActive = false;
+    this.routeEditSegmentIndex = 0;
     this.selectedServiceDayType = null;
     this.abortController = new AbortController();
     this.timers = new Set();
@@ -297,9 +299,35 @@ export class UI {
         return;
       }
       if (action === 'edit-line') {
+        this.routeEditingActive = false; this.map.setRouteEditing?.(null, false);
         this.setAtlasView('planning', { updateLayer: false });
         this.checkResult(this.game.beginEditLine(line));
         this.openPanel(); this.scrollToBuild(); return;
+      }
+      if (action === 'route-edit-toggle') {
+        if (!this.map.mapLibrePreviewActive) { this.toast('Włącz Atlas Vector, aby przeciągać przebieg. Tryb edycji nie przełącza mapy automatycznie.', 'warn'); return; }
+        if (this.routeEditingActive) {
+          this.routeEditingActive = false; this.map.setRouteEditing?.(null, false); this.renderDetails();
+          this.toast('Narzędzie „Zmień przebieg” wyłączone.'); return;
+        }
+        this.setAtlasView('planning', { updateLayer: false });
+        const result = this.game.beginEditLine(line);
+        if (!this.checkResult(result)) return;
+        this.routeEditingActive = this.map.setRouteEditing?.(line, true) || false;
+        this.openPanel(); this.render();
+        this.toast(this.routeEditingActive ? 'Przeciągnij żółty odcinek trasy na inną drogę. Zmiana pozostaje podglądem do zatwierdzenia.' : 'Atlas Vector jest jeszcze ładowany. Spróbuj ponownie za chwilę.', 'warn');
+        return;
+      }
+      if (action === 'route-waypoint-undo') { this.checkResult(this.game.undoRouteWaypoint()); return; }
+      if (action === 'route-waypoint-redo') { this.checkResult(this.game.redoRouteWaypoint()); return; }
+      if (action === 'route-waypoint-remove') {
+        const segment = Number($('#lineDetail [data-route-edit-segment]').value);
+        const waypointIndex = Number(button.dataset.waypointIndex);
+        this.checkResult(this.game.removeRouteWaypoint(line, segment, Number.isInteger(waypointIndex) ? waypointIndex : null)); return;
+      }
+      if (action === 'route-waypoint-restore') {
+        const segment = Number($('#lineDetail [data-route-edit-segment]').value);
+        this.checkResult(this.game.restoreAutomaticRoute(line, segment)); return;
       }
       if (action === 'insert-stop-line') {
         this.setAtlasView('planning', { updateLayer: false });
@@ -381,13 +409,14 @@ export class UI {
           const oldIds = new Set(this.game.state.lines.map(line => line.id));
           const result = this.game.createSelectedLine();
           if (this.checkResult(result)) {
+            this.routeEditingActive = false; this.map.setRouteEditing?.(null, false);
             this.selectedLineId = editing || this.game.state.lines.find(line => !oldIds.has(line.id))?.id || this.selectedLineId;
             if (editing) this.toast('Przebieg linii zaktualizowany.');
             this.closePanel(); this.renderNetwork();
           }
           break;
         }
-        case 'clearSelectionButton': this.game.cancelEdit(); break;
+        case 'clearSelectionButton': this.routeEditingActive = false; this.map.setRouteEditing?.(null, false); this.game.cancelEdit(); break;
         case 'pauseButton':
           this.game.setPaused(!this.game.state.paused);
           this.event(this.game.state.paused ? 'Pauza. Możesz spokojnie planować sieć.' : 'Miasto znów jest w ruchu.');
@@ -523,6 +552,7 @@ export class UI {
         }
       }
       if (event.key === 'Escape' && this.game.state.editingLineId && !document.querySelector('dialog[open]')) {
+        this.routeEditingActive = false; this.map.setRouteEditing?.(null, false);
         this.game.cancelEdit(); return;
       }
       if (event.key === 'Escape') this.closePanel();
@@ -1664,8 +1694,18 @@ export class UI {
     const metrics = lineMetrics(line, city, clock.minuteOfDay,
       { events: state.cityEvents || [], elapsedMinutes: state.elapsedMinutes, serviceDayType: clock.dayType });
     if (this.detailLineId !== line.id) {
+      this.routeEditSegmentIndex = 0;
       container.innerHTML = `<header class="line-inspector-hero"><span class="line-inspector-mode" data-detail="transport-type"></span><div class="line-inspector-title"><span class="section-kicker">Inspektor linii</span><strong data-detail="name"></strong></div><span class="line-inspector-load" data-detail="hero-load"></span></header><p class="detail-route" data-detail="route"></p><ol class="line-route-stops" data-detail="route-stops" aria-label="Kolejność przystanków"></ol><div class="line-inspector-kpis"><div><span>Przewozy</span><strong data-detail="carried"></strong></div><div><span>Flota</span><strong data-detail="vehicles"></strong></div><div><span>Bilans / h</span><strong data-detail="balance"></strong></div></div><dl class="detail-stats"><div><dt>Długość</dt><dd data-detail="distance"></dd></div><div><dt>Przejazd w jedną stronę</dt><dd data-detail="travel"></dd></div><div><dt>Wpływy / h</dt><dd class="positive" data-detail="revenue"></dd></div><div><dt>Koszt / h</dt><dd data-detail="cost"></dd></div><div><dt>Dotacja pasażerokm</dt><dd data-detail="subsidy"></dd></div><div><dt>Średni czas oczekiwania</dt><dd data-detail="wait"></dd></div><div><dt>Kolejka tej linii</dt><dd data-detail="waiting"></dd></div></dl><div class="load-heading"><span>Wykorzystanie przepustowości</span><b data-detail="load"></b></div><div class="load-track"><i id="detailLoadBar"></i></div><p class="line-diagnosis" data-detail="diagnosis"></p><section class="timetable-control" aria-labelledby="timetableTitle"><div class="timetable-heading"><div><span class="section-kicker">Rozkład jazdy</span><strong id="timetableTitle">Częstotliwość w ciągu doby</strong></div><select data-timetable-profile data-line="${escapeHtml(line.id)}" aria-label="Gotowy profil rozkładu"></select></div><p class="timetable-current" data-current-period></p><p class="timetable-overview" data-detail="frequency"></p><div class="timetable-periods" data-timetable-periods></div><p class="timetable-capacity" data-timetable-capacity></p><button type="button" class="text-button timetable-restore" data-action="restore-timetable" data-line="${escapeHtml(line.id)}">Przywróć poprzednią konfigurację</button></section><div class="fleet-line-actions"><button type="button" data-action="unassign-vehicle" data-line="${escapeHtml(line.id)}">− Do rezerwy</button><button type="button" data-action="assign-vehicle" data-line="${escapeHtml(line.id)}">＋ Z rezerwy</button></div><button class="secondary-button" type="button" data-action="buy-vehicle" data-line="${escapeHtml(line.id)}" id="buyVehicleButton"></button><div class="line-actions"><button type="button" data-action="edit-line" data-line="${escapeHtml(line.id)}">${line.type === 'tram' ? 'Edytuj przebieg torów' : 'Edytuj przystanki'}</button><button type="button" class="danger-button" data-action="delete-line" data-line="${escapeHtml(line.id)}">Usuń linię</button></div>`;
       container.insertAdjacentHTML('beforeend', `<section class="line-stop-insert" aria-label="Wstaw przystanek do istniejącej linii"><strong>Wstaw przystanek na odcinku</strong><label>Odcinek<select data-edit-segment aria-label="Wybierz sąsiedni odcinek"></select></label><label>Przystanek<select data-edit-stop aria-label="Wybierz odkryty przystanek"></select></label><button type="button" class="secondary-button" data-action="insert-stop-line" data-line="${escapeHtml(line.id)}">Pokaż podgląd zmiany</button><small>Wstawienie pozostaje wersją roboczą. Koszt zostanie pobrany dopiero po zatwierdzeniu przebudowy.</small></section>`);
+      if (line.type === 'bus') container.insertAdjacentHTML('beforeend', `<section class="route-waypoint-tools" aria-label="Zmień przebieg autobusu">
+        <strong>Zmień przebieg</strong><p>Włącz narzędzie, a następnie przeciągnij żółty odcinek na wybraną drogę w Atlas Vector. To narzędzie zmienia drogę przejazdu, nie dodaje przystanku.</p>
+        <label>Odcinek<select data-route-edit-segment aria-label="Odcinek do przywrócenia automatycznej trasy"></select></label>
+        <div class="route-waypoint-actions"><button type="button" class="secondary-button" data-action="route-edit-toggle" data-line="${escapeHtml(line.id)}" aria-pressed="false">Zmień przebieg na mapie</button>
+          <button type="button" data-action="route-waypoint-undo">Cofnij</button><button type="button" data-action="route-waypoint-redo">Ponów</button></div>
+        <div class="route-waypoint-actions"><button type="button" data-action="route-waypoint-remove" data-line="${escapeHtml(line.id)}">Usuń punkt na wybranym odcinku</button><button type="button" data-action="route-waypoint-restore" data-line="${escapeHtml(line.id)}">Przywróć automatyczny przebieg</button></div>
+        <ol data-route-waypoint-list aria-label="Zapisane punkty pośrednie"></ol>
+        <small>Przeciąganie tworzy wyłącznie podgląd. Koszt zostanie pobrany dopiero po „Zapisz zmiany”. Anulowanie pozostawia linię i budżet bez zmian.</small>
+      </section>`);
       this.detailLineId = line.id;
     }
     const segmentSelect = container.querySelector('[data-edit-segment]');
@@ -1674,6 +1714,25 @@ export class UI {
       const to = city.points.find(point => point.id === id);
       return `<option value="${index}">${escapeHtml(from?.name || line.stops[index])} → ${escapeHtml(to?.name || id)}</option>`;
     }).join('');
+    const routeSegmentSelect = container.querySelector('[data-route-edit-segment]');
+    if (routeSegmentSelect) {
+      routeSegmentSelect.innerHTML = segmentSelect.innerHTML;
+      this.routeEditSegmentIndex = Math.max(0, Math.min(line.stops.length - 2, this.routeEditSegmentIndex || 0));
+      routeSegmentSelect.value = String(this.routeEditSegmentIndex);
+      routeSegmentSelect.onchange = () => { this.routeEditSegmentIndex = Number(routeSegmentSelect.value); this.renderRouteWaypointList(line); };
+      const active = this.routeEditingActive && state.editingLineId === line.id;
+      const toggle = container.querySelector('[data-action="route-edit-toggle"]');
+      toggle?.classList.toggle('active', active); toggle?.setAttribute('aria-pressed', String(active));
+      if (toggle) toggle.textContent = active ? 'Wyłącz „Zmień przebieg”' : 'Zmień przebieg na mapie';
+      const undo = container.querySelector('[data-action="route-waypoint-undo"]');
+      const redo = container.querySelector('[data-action="route-waypoint-redo"]');
+      if (undo) undo.disabled = !this.game.routeWaypointUndo.length;
+      if (redo) redo.disabled = !this.game.routeWaypointRedo.length;
+      const hasSegmentWaypoints = (this.game.routeWaypointDraft || []).some(item => item.afterStopIndex === this.routeEditSegmentIndex);
+      container.querySelector('[data-action="route-waypoint-remove"]').disabled = !hasSegmentWaypoints;
+      container.querySelector('[data-action="route-waypoint-restore"]').disabled = !hasSegmentWaypoints;
+      this.renderRouteWaypointList(line);
+    }
     const stopSelect = container.querySelector('[data-edit-stop]');
     const candidates = this.game.visiblePoints().filter(point => point.type === 'stop' && !line.stops.includes(point.id));
     stopSelect.innerHTML = candidates.map(point => `<option value="${escapeHtml(point.id)}">${escapeHtml(point.name)}</option>`).join('');
@@ -1726,6 +1785,15 @@ export class UI {
     container.querySelector('[data-action="assign-vehicle"]').disabled = state.status !== 'playing' || fleet.reserve < 1 || line.vehicles >= 16;
     container.querySelector('[data-action="unassign-vehicle"]').disabled = state.status !== 'playing' || line.vehicles <= 1;
     container.querySelectorAll('.line-actions button').forEach(button => { button.disabled = state.status !== 'playing'; });
+  }
+
+  renderRouteWaypointList(line) {
+    const root = $('#lineDetail [data-route-waypoint-list]');
+    if (!root) return;
+    const waypoints = this.game.state.editingLineId === line.id ? this.game.routeWaypointDraft : (line.routeWaypoints || []);
+    const segmentItems = waypoints.map((item, index) => ({ item, index })).filter(entry => entry.item.afterStopIndex === this.routeEditSegmentIndex);
+    root.innerHTML = segmentItems.length ? segmentItems.map((entry, localIndex) => `<li><span>Droga OSM ${escapeHtml(entry.item.wayId)} · punkt pośredni ${localIndex + 1}</span><button type="button" data-action="route-waypoint-remove" data-line="${escapeHtml(line.id)}" data-waypoint-index="${localIndex}" aria-label="Usuń punkt pośredni ${localIndex + 1}">Usuń</button></li>`).join('')
+      : '<li class="empty-mini">Automatycznie wyznaczony przebieg dla tego odcinka.</li>';
   }
 
   renderTimetable(line, metrics, minuteOfDay, disabled, clock) {
@@ -1885,4 +1953,4 @@ export class UI {
   }
 }
 
-import { loadRoutingGraph } from './routing.js?v=14';
+import { loadRoutingGraph } from './routing.js?v=15';

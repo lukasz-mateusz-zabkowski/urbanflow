@@ -2,7 +2,7 @@ import { TRANSPORT_TYPES, haversineKm, lineMetrics } from './transport.js?v=10';
 import { SIMULATION, gameClock } from './simulation.js?v=10';
 import { DISTRICT_PROFILES, inferProfile, latentDemand } from './demand.js?v=10';
 import { activeCityEvents, upcomingCityEvents } from './city-events.js?v=10';
-import { routeLine, routeLineDetails } from './routing.js?v=14';
+import { routeLine, routeLineDetails } from './routing.js?v=15';
 import { describePlace } from './place-profiles.js?v=10';
 import { landUseDominantUse, landUseLabel } from './land-use.js?v=1';
 import { buildManualTramGeometry, routeOnPlayerTramTracks } from './tramway.js?v=1';
@@ -233,6 +233,11 @@ export class GameMap {
     return this.atlasTheme;
   }
 
+  setRouteEditing(lineId, enabled = true) {
+    if (!this.mapLibrePreviewActive) return false;
+    return this.mapLibreAdapter?.setRouteEditing?.(lineId, enabled) || false;
+  }
+
   enableMapLibrePreview(adapter) {
     if (!adapter || !this.city) return false;
     if (this.mapLibrePreviewActive) this.disableMapLibrePreview();
@@ -281,7 +286,10 @@ export class GameMap {
     const selected = new Set(state.selectedNodes || []);
     const lines = [...this.lines.values()].filter(record => record.line && !record.line.routingUnavailable)
       .map(record => ({ id: record.line.id, type: record.line.type, color: record.color, signature: record.signature, selected: this.selectedLineId === record.line.id,
-        segments: record.display?.roads || [] }));
+        // The visible MapLibre line must use the exact geometry stored by the game.
+        // Per-stop road segments remain separate below as editing hit targets.
+        coordinates: record.geometry?.coordinates || record.display?.roads?.flat() || [],
+        segments: record.display?.routeSegments || record.display?.roads || [] }));
     const eligibleStops = (this.currentPoints || []).filter(point => point.type === 'stop'
       && (this.atlasWorkspace === 'planning' || served.has(point.id) || selected.has(point.id)));
     const stops = [...eligibleStops].sort((a, b) => Number(served.has(b.id) || selected.has(b.id)) - Number(served.has(a.id) || selected.has(a.id)))
@@ -560,14 +568,16 @@ export class GameMap {
     let markerBudget = MAX_VEHICLE_MARKERS; const vehicleIds = new Set();
     for (const line of gameState.lines) {
       const transport = TRANSPORT_TYPES[line.type]; if (!transport) continue;
-      const signature = `${line.stops.join('|')}|${(line.routeGeometry || []).map(point => point.join(',')).join(';')}|${line.tramBuildMode || ''}`;
+      const signature = `${line.stops.join('|')}|${(line.routeGeometry || []).map(point => point.join(',')).join(';')}|${line.tramBuildMode || ''}|${JSON.stringify(line.routeWaypoints || [])}`;
       const color = safeColor(line.color, transport.color);
       const geometry = this.lines.get(line.id)?.signature === signature ? this.lines.get(line.id).geometry
         : coordinateGeometry(line.routeGeometry?.length ? line.routeGeometry : routeLine(line.stops, line.type, this.city));
       const display = this.lines.get(line.id)?.signature === signature ? this.lines.get(line.id).display : (() => {
-        if (line.type === 'tram' || line.routingUnavailable) return { roads: [geometry.coordinates], access: [] };
-        const details = routeLineDetails(line.stops, line.type, this.city);
+        if (line.type === 'tram' || line.routingUnavailable) return { roads: [geometry.coordinates], access: [], routeSegments: [] };
+        const details = routeLineDetails(line.stops, line.type, this.city, null, 720, { routeWaypoints: line.routeWaypoints || [] });
         const roads = [];
+        const routeSegments = line.stops.slice(1).map((_, index) => details.segments.filter(segment => segment.routeSegmentIndex === index)
+          .flatMap(segment => segment.roadCoordinates?.length >= 2 ? segment.roadCoordinates : segment.coordinates));
         const connectors = new Map((details.stopConnectors || []).map(item => [item.stopId, item.roadCoordinates]));
         if (details.valid) details.segments.forEach((segment, index) => {
           const path = segment.roadCoordinates?.length >= 2 ? segment.roadCoordinates : segment.coordinates;
@@ -578,7 +588,7 @@ export class GameMap {
         const fallback = roads.length ? roads : [geometry.coordinates];
         const access = details.segments.flatMap(segment => segment.accessSegments || [])
           .filter(path => path.length >= 2 && (path[0][0] !== path.at(-1)[0] || path[0][1] !== path.at(-1)[1]));
-        return { roads: fallback, access };
+        return { roads: fallback, access, routeSegments };
       })();
       let record = this.lines.get(line.id);
       if (!record) {
@@ -645,7 +655,7 @@ export class GameMap {
     record.segmentHandles = [];
     record.handleSignature = signature;
     if (!selected) return;
-    const details = routeLineDetails(record.line.stops, record.line.type, this.city);
+    const details = routeLineDetails(record.line.stops, record.line.type, this.city, null, 720, { routeWaypoints: record.line.routeWaypoints || [] });
     details.segments.forEach((segment, index) => {
       if (segment.coordinates.length < 2) return;
       this.handleRenderer ||= L.svg({ padding: 0.3, pane: 'ui' });

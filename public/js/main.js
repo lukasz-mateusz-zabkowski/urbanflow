@@ -1,12 +1,12 @@
 import { getCity, loadStops } from './cities.js?v=11';
 import { UrbanFlowGame } from './game.js?v=15';
-import { GameMap } from './map.js?v=21';
-import { UI, confirmAction } from './ui.js?v=24';
+import { GameMap } from './map.js?v=22';
+import { UI, confirmAction } from './ui.js?v=25';
 import { TRANSPORT_TYPES } from './transport.js?v=10';
 import { SIMULATION } from './simulation.js?v=10';
 import { applyAtlasTheme, loadAtlasTheme } from './theme.js?v=11';
 import { loadGame, saveGame, clearSave, SAVE_KEY, SAVE_VERSION } from './storage.js?v=15';
-import { loadRoutingGraph } from './routing.js?v=14';
+import { loadRoutingGraph } from './routing.js?v=15';
 import { CAMPAIGN_CHALLENGES, getCampaignChallenge } from './campaign-challenges.js?v=1';
 
 let game, gameMap, ui, timer, removeStarterRoutes;
@@ -218,12 +218,19 @@ if (rendererDevTools && rendererToggle && rendererStatus) {
     rendererToggle.disabled = true;
     rendererStatus.textContent = 'Ładowanie lokalnego wektorowego podkładu Krakowa…';
     try {
-      const { MapLibreAtlasCityAdapter } = await import('/vendor/atlas-maplibre.js?v=2105');
+      const { MapLibreAtlasCityAdapter } = await import('/vendor/atlas-maplibre.js?v=2106');
       const adapter = new MapLibreAtlasCityAdapter({
         pmtilesUrl: new URL('/data/atlas-city/krakow-shortbread.pmtiles', location.origin).href,
         onLineSelect: id => { ui.selectedLineId = id; gameMap.highlightLine(id); ui.renderNetwork(); ui.openPanel(); },
         onStopSelect: id => gameMap.onPointClick?.(id),
         onMapClick: latlng => gameMap.onMapClick?.(latlng),
+        onRouteWaypointDrop: (lineId, segmentIndex, latlng) => {
+          const result = game.stageRouteWaypoint(lineId, segmentIndex, latlng.lat, latlng.lng);
+          if (!result.ok) { ui?.toast(result.message, 'warn'); return; }
+          ui.selectedLineId = lineId; gameMap.highlightLine(lineId); ui.renderNetwork();
+          if (result.preview?.ok) ui.toast(`Podgląd przebiegu po wskazanej drodze: ${result.preview.distanceKm.toFixed(2)} km · ${result.preview.metrics.travelMinutes.toFixed(1)} min · koszt ${Math.round(result.preview.cost).toLocaleString('pl-PL')} zł. Zapisz dopiero po sprawdzeniu.`, 'warn');
+          else ui.toast(result.preview?.message || result.preview?.routeDetails?.reason || 'Nie można połączyć trasy przez wskazaną drogę.', 'warn');
+        },
         onLandmarkSelect: landmark => ui.toast(`${landmark.name} · ilustracyjny punkt odniesienia; położenie obiektu pochodzi z rejestru źródeł.`),
         onFallback: error => {
           gameMap.disableMapLibrePreview(); refreshRendererControls();

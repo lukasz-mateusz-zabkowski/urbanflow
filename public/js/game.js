@@ -10,7 +10,7 @@ import { CITY_EVENT_DEFINITIONS, createCityEvent } from './city-events.js?v=10';
 import { ensureDiagnostics } from './analytics.js?v=11';
 import { ensureMobilityState } from './mobility.js?v=11';
 import { chooseStartScenario, starterRoutesFor } from './cities.js?v=11';
-import { getRoutingGraphStatus, routeLine, routeLineDetails, routingMode } from './routing.js?v=14';
+import { getRoutingGraphStatus, routeLine, routeLineDetails, routingMode, snapRouteWaypointForCity } from './routing.js?v=15';
 import { ensureFleet, fleetStatus, missingFleetCost } from './fleet.js?v=10';
 import { createTramInfrastructure, planTrackSegments, commitTrackPlan, buildManualTramGeometry, routeOnPlayerTramTracks } from './tramway.js?v=1';
 import { createFinanceState, recordFinanceEvent } from './finance.js?v=1';
@@ -31,6 +31,7 @@ export class UrbanFlowGame {
   constructor(city, events = {}, savedState = null) {
     this.city = city; this.events = events;
     this.tramControlUndo = []; this.tramControlRedo = [];
+    this.routeWaypointDraft = []; this.routeWaypointUndo = []; this.routeWaypointRedo = [];
     const challengeDefinition = savedState ? null : getCampaignChallenge(events.challengeId);
     const savedStart = savedState?.startScenarioId || (savedState ? 'wieliczka' : null);
     this.startScenario = chooseStartScenario(events.random || Math.random, events.startScenarioId || challengeDefinition?.startScenarioId || savedStart);
@@ -95,7 +96,7 @@ export class UrbanFlowGame {
     for (const line of this.state.lines) {
       if (line.type !== type) continue;
       const details = routeLineDetails(line.stops, line.type, this.city, this.events.routingProvider,
-        gameClock(this.state.elapsedMinutes, this.state.calendar).minuteOfDay);
+        gameClock(this.state.elapsedMinutes, this.state.calendar).minuteOfDay, { routeWaypoints: line.routeWaypoints || [] });
       if (!details.valid) { line.routingUnavailable = String(details.reason || 'Brak wiarygodnej trasy.').slice(0, 500); unavailable.push({ lineId: line.id, reason: line.routingUnavailable }); continue; }
       delete line.routingUnavailable;
       line.routeGeometry = details.vehicleCoordinates?.length >= 2 ? details.vehicleCoordinates : details.coordinates;
@@ -212,8 +213,9 @@ export class UrbanFlowGame {
     const legacyStarter = this.state.startScenarioId === 'wieliczka' && signature(['wieliczka', 'biezanow', 'dworzec']) === signature(stops);
     if (!this.state.lines.length && !legacyStarter && !this.starterRoutes.some(r => signature(r.stops) === signature(stops))) return fail(`Zacznij od połączenia ${this.startScenario.name} z lokalnym węzłem.`);
     if (this.state.lines.some(l => l.id !== editingId && l.type === type && signature(l.stops) === signature(stops))) return fail('Taka linia już działa, także w przeciwnym kierunku.');
+    const routeWaypoints = editingId && editingId === this.state.editingLineId ? this.routeWaypointDraft : (oldLine?.routeWaypoints || []);
     let routeDetails = routeLineDetails(stops, type, this.city, this.events.routingProvider,
-      gameClock(this.state.elapsedMinutes).minuteOfDay);
+      gameClock(this.state.elapsedMinutes).minuteOfDay, { routeWaypoints });
     let trackPlan = null;
     if (type === 'tram' && this.state.tramBuildMode === 'manual') {
       const stopPoints = stops.map(id => this.city.points.find(point => point.id === id)).filter(Boolean).map(point => [point.lat, point.lng]);
@@ -247,6 +249,7 @@ export class UrbanFlowGame {
     const old = this.state.lines.find(l => l.id === editingId);
     const unchanged = old && signature(old.stops) === signature(stops)
       && geometrySignature(old.routeGeometry) === geometrySignature(routeGeometry)
+      && JSON.stringify(old.routeWaypoints || []) === JSON.stringify(routeWaypoints || [])
       && (type !== 'tram' || (old.tramBuildMode || 'street') === this.state.tramBuildMode
         && JSON.stringify(old.tramTrackIds || []) === JSON.stringify(trackPlan?.segmentIds || routeDetails.trackIds || old.tramTrackIds || []));
     const fleetPurchase = old ? { missing: 0, cost: 0 } : missingFleetCost(this.state, type, 2);
@@ -279,6 +282,7 @@ export class UrbanFlowGame {
     return { ok: true, cost, infrastructureCost, fleetCost: fleetPurchase.cost, trackCost, trackPlan, vehiclesToBuy: fleetPurchase.missing,
       distanceKm, routeGeometry, routeDetails, routingMode: routingMode(type), tramBuildMode: type === 'tram' ? this.state.tramBuildMode : undefined,
       tramControlPoints: type === 'tram' ? structuredClone(this.state.tramControlPoints || []) : undefined,
+      routeWaypoints: structuredClone(routeWaypoints || []),
       metrics, affordable: this.state.budget >= cost };
   }
   addLine(type, stops, _legacyForcedCost = null, name = null) {
@@ -309,13 +313,73 @@ export class UrbanFlowGame {
   beginEditLine(id) {
     const line = this.state.lines.find(l => l.id === id);
     if (!line || this.state.status !== 'playing') return fail('Nie można edytować tej linii.');
+    const alreadyEditing = this.state.editingLineId === id;
     this.state.editingLineId = id; this.state.selectedType = line.type; this.state.selectedNodes = [...line.stops];
+    if (!alreadyEditing) {
+      this.routeWaypointDraft = structuredClone(line.routeWaypoints || []);
+      this.routeWaypointUndo = []; this.routeWaypointRedo = [];
+    }
     if (line.type === 'tram') {
       this.state.tramBuildMode = ['street', 'manual', 'existing'].includes(line.tramBuildMode) ? line.tramBuildMode : 'street';
       this.state.tramControlPoints = Array.isArray(line.tramControlPoints) ? structuredClone(line.tramControlPoints) : [];
       this.state.tramSelectedControlIndex = -1; this.tramControlUndo = []; this.tramControlRedo = [];
     }
     this.changed(); return { ok: true };
+  }
+  stageRouteWaypoint(lineId, segmentIndex, lat, lng) {
+    const line = this.state.lines.find(item => item.id === lineId);
+    if (!line || line.type !== 'bus' || this.state.status !== 'playing') return fail('Wybierz aktywną linię autobusową, aby zmienić jej przebieg.');
+    if (!Number.isInteger(segmentIndex) || segmentIndex < 0 || segmentIndex >= line.stops.length - 1) return fail('Nieprawidłowy odcinek między przystankami.');
+    if (this.state.editingLineId !== lineId) {
+      const started = this.beginEditLine(lineId); if (!started.ok) return started;
+    }
+    if (this.routeWaypointDraft.length >= 32) return fail('Linia osiągnęła limit 32 punktów pośrednich. Usuń nieużywany punkt lub przywróć automatyczny przebieg.');
+    const snapped = snapRouteWaypointForCity(this.city.id, { lat, lng }, line.type);
+    if (!snapped.valid) return fail(snapped.reason);
+    this.routeWaypointUndo.push(structuredClone(this.routeWaypointDraft)); this.routeWaypointRedo = [];
+    this.routeWaypointDraft.push({ ...snapped, valid: undefined, afterStopIndex: segmentIndex,
+      fromStopId: line.stops[segmentIndex], toStopId: line.stops[segmentIndex + 1],
+      sequence: (this.routeWaypointDraft.at(-1)?.sequence || 0) + 1 });
+    this.routeWaypointDraft = this.routeWaypointDraft.map(item => { const { valid, ...saved } = item; return saved; });
+    this.state.selectedNodes = [...line.stops]; this.changed();
+    const preview = this.previewLine(line.type, line.stops, line.id);
+    if (!preview.ok) {
+      this.routeWaypointDraft = this.routeWaypointUndo.pop() || [];
+      this.changed(); return fail(preview.message || preview.routeDetails?.reason || 'Nie można połączyć trasy przez wskazaną drogę.');
+    }
+    return { ok: true, preview };
+  }
+  removeRouteWaypoint(lineId, segmentIndex, waypointIndex = null) {
+    if (this.state.editingLineId !== lineId) { const result = this.beginEditLine(lineId); if (!result.ok) return result; }
+    const line = this.state.lines.find(item => item.id === lineId);
+    if (!line || !Number.isInteger(segmentIndex)) return fail('Nie można edytować wskazanego odcinka.');
+    const matching = this.routeWaypointDraft.map((item, index) => ({ item, index })).filter(entry => entry.item.afterStopIndex === segmentIndex);
+    if (!matching.length) return fail('Na tym odcinku nie ma ręcznego punktu przebiegu.');
+    const removeIndex = waypointIndex === null ? matching.at(-1).index : matching[waypointIndex]?.index;
+    if (removeIndex === undefined) return fail('Nie znaleziono wybranego punktu przebiegu.');
+    this.routeWaypointUndo.push(structuredClone(this.routeWaypointDraft)); this.routeWaypointRedo = [];
+    this.routeWaypointDraft.splice(removeIndex, 1); this.changed();
+    return { ok: true, preview: this.previewLine(line.type, this.state.selectedNodes, lineId) };
+  }
+  restoreAutomaticRoute(lineId, segmentIndex) {
+    if (this.state.editingLineId !== lineId) { const result = this.beginEditLine(lineId); if (!result.ok) return result; }
+    const line = this.state.lines.find(item => item.id === lineId);
+    if (!line || !Number.isInteger(segmentIndex) || segmentIndex < 0 || segmentIndex >= line.stops.length - 1) return fail('Nie można przywrócić tego odcinka.');
+    if (!this.routeWaypointDraft.some(item => item.afterStopIndex === segmentIndex)) return fail('Na tym odcinku nie ma ręcznego przebiegu do przywrócenia.');
+    this.routeWaypointUndo.push(structuredClone(this.routeWaypointDraft)); this.routeWaypointRedo = [];
+    this.routeWaypointDraft = this.routeWaypointDraft.filter(item => item.afterStopIndex !== segmentIndex);
+    this.changed();
+    return { ok: true, preview: this.previewLine(line?.type, this.state.selectedNodes, lineId) };
+  }
+  undoRouteWaypoint() {
+    if (!this.routeWaypointUndo.length) return fail('Nie ma operacji przebiegu do cofnięcia.');
+    this.routeWaypointRedo.push(structuredClone(this.routeWaypointDraft)); this.routeWaypointDraft = this.routeWaypointUndo.pop(); this.changed();
+    return { ok: true, preview: this.previewLine() };
+  }
+  redoRouteWaypoint() {
+    if (!this.routeWaypointRedo.length) return fail('Nie ma operacji przebiegu do ponowienia.');
+    this.routeWaypointUndo.push(structuredClone(this.routeWaypointDraft)); this.routeWaypointDraft = this.routeWaypointRedo.pop(); this.changed();
+    return { ok: true, preview: this.previewLine() };
   }
   stageStopInsertion(lineId, segmentIndex, stopId) {
     const line = this.state.lines.find(item => item.id === lineId);
@@ -324,15 +388,19 @@ export class UrbanFlowGame {
     if (!this.visiblePoints().some(point => point.id === stopId && point.type === 'stop')) return fail('Najpierw odkryj ten przystanek.');
     const started = this.beginEditLine(lineId);
     if (!started.ok) return started;
+    const previousStops = [...this.state.selectedNodes];
     this.state.selectedNodes.splice(segmentIndex + 1, 0, stopId);
     this.changed();
-    return { ok: true, preview: this.previewLine() };
+    const preview = this.previewLine();
+    if (!preview.ok) { this.state.selectedNodes = previousStops; this.changed(); return preview; }
+    return { ok: true, preview };
   }
   cancelEdit() {
     const line = this.state.lines.find(item => item.id === this.state.editingLineId && item.type === 'tram');
     if (line) { this.state.tramBuildMode = line.tramBuildMode || 'street'; this.state.tramControlPoints = structuredClone(line.tramControlPoints || []); }
     else this.state.tramControlPoints = [];
     this.state.tramSelectedControlIndex = -1; this.tramControlUndo = []; this.tramControlRedo = [];
+    this.routeWaypointDraft = []; this.routeWaypointUndo = []; this.routeWaypointRedo = [];
     this.state.selectedNodes = []; this.state.editingLineId = null; this.changed();
   }
   editLine(id, stops) {
@@ -343,6 +411,7 @@ export class UrbanFlowGame {
     if (!preview.affordable) return fail(`Brakuje ${Math.ceil(preview.cost - this.state.budget).toLocaleString('pl-PL')} zł na przebudowę.`);
     const routeChanged = signature(line.stops) !== signature(stops)
       || geometrySignature(line.routeGeometry) !== geometrySignature(preview.routeGeometry)
+      || JSON.stringify(line.routeWaypoints || []) !== JSON.stringify(preview.routeWaypoints || [])
       || line.routingMode !== preview.routingMode
       || (line.type === 'tram' && ((line.tramBuildMode || 'street') !== this.state.tramBuildMode
         || JSON.stringify(line.tramTrackIds || []) !== JSON.stringify(preview.trackPlan?.segmentIds || preview.routeDetails?.trackIds || line.tramTrackIds || [])));
@@ -353,6 +422,8 @@ export class UrbanFlowGame {
       if (preview.trackPlan) line.tramTrackIds = [...new Set(preview.trackPlan.segmentIds)];
       else if (preview.routeDetails?.trackIds) line.tramTrackIds = [...new Set(preview.routeDetails.trackIds)];
       if (line.type === 'tram') { line.tramBuildMode = this.state.tramBuildMode; line.tramControlPoints = structuredClone(this.state.tramControlPoints || []); }
+      if (preview.routeWaypoints?.length) line.routeWaypoints = structuredClone(preview.routeWaypoints);
+      else delete line.routeWaypoints;
       // Edited routes must demonstrate useful service again before counting toward unlocks.
       line.ageMinutes = 0; line.stats = blankStats(); line.history = []; line.accounting = [];
       this.state.budget -= preview.cost; this.state.networkVersion++;
@@ -367,6 +438,7 @@ export class UrbanFlowGame {
       if (!routeChanged) this.state.networkVersion++;
     }
     this.state.selectedNodes = []; this.state.editingLineId = null;
+    this.routeWaypointDraft = []; this.routeWaypointUndo = []; this.routeWaypointRedo = [];
     this.events.onLineEdited?.(line); this.changed(); return { ok: true, line };
   }
   deleteLine(id) {

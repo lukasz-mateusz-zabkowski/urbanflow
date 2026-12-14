@@ -246,6 +246,40 @@ function candidatesFor(graph, point, limit = 96) {
   });
 }
 
+function anchorCandidate(graph, anchor, point, role) {
+  if (!anchor || anchor.graphVersion !== graph.graphVersion) return { error: 'Punkt pośredni należy do innej wersji grafu drogowego. Wybierz przebieg ponownie.' };
+  const fraction = Number(anchor.fractionAlongDirectedEdge);
+  if (!Number.isSafeInteger(anchor.fromNode) || !Number.isSafeInteger(anchor.toNode)
+    || !Number.isFinite(fraction) || fraction < 0 || fraction > 1 || !Array.isArray(anchor.coordinate)
+    || anchor.coordinate.length !== 2 || !anchor.coordinate.every(Number.isFinite)) {
+    return { error: 'Zapisany punkt pośredni ma nieprawidłową referencję krawędzi.' };
+  }
+  let edge = -1;
+  for (let index = graph.offsets[anchor.fromNode]; index < graph.offsets[anchor.fromNode + 1]; index += 1) {
+    if (graph.targets[index] === anchor.toNode && graph.wayIds[index] === anchor.wayId && graph.levels[index] === anchor.level) { edge = index; break; }
+  }
+  if (edge < 0) return { error: 'Krawędź zapisanego punktu pośredniego nie występuje w bieżącym grafie. Zachowano zapis; przywróć lub wybierz przebieg ponownie.' };
+  const lengthKm = graph.lengthsMm[edge] / 1e6;
+  const a = graph.coordinate(anchor.fromNode), b = graph.coordinate(anchor.toNode);
+  const coordinate = [a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction];
+  const distanceKm = point ? haversineKm(point, coordinate) : 0;
+  if (distanceKm > MAX_SNAP_KM) return { error: `Zapisany punkt pośredni jest oddalony o ${Math.round(distanceKm * 1000)} m od swojej krawędzi drogowej.` };
+  const partial = role === 'start' ? 1 - fraction : fraction;
+  return { from: anchor.fromNode, to: anchor.toNode, edge, wayId: anchor.wayId, level: anchor.level, t: fraction, coordinate,
+    distanceKm, accessKm: distanceKm, accessMs: distanceKm * 1000 / (4 / 3.6) * 1000,
+    partialKm: lengthKm * partial, partialMs: graph.timesMs[edge] * partial };
+}
+
+export function snapRouteWaypoint(point, graph, graphVersion = graph?.graphVersion) {
+  if (!point || !graph || !graphVersion || graphVersion !== graph.graphVersion) return { valid: false, reason: 'Wersja grafu drogowego nie jest zgodna.' };
+  const coordinate = [Number(point.lat), Number(point.lng)];
+  if (!coordinate.every(Number.isFinite)) return { valid: false, reason: 'Wskazany punkt nie ma prawidłowych współrzędnych.' };
+  const match = candidatesFor(graph, coordinate, 96)[0];
+  if (!match) return { valid: false, reason: 'W promieniu 120 m nie znaleziono dopuszczalnej krawędzi drogowej.' };
+  return { valid: true, graphVersion, wayId: match.wayId, fromNode: match.from, toNode: match.to, level: graph.levels[match.edge],
+    fractionAlongDirectedEdge: match.t, coordinate: [...match.coordinate], offsetMeters: Math.round(match.distanceKm * 1000) };
+}
+
 export function diagnoseOsmRoute(a, b, graph) {
   const pointA = [Number(a.lat), Number(a.lng)], pointB = [Number(b.lat), Number(b.lng)];
   const describe = point => snapEdges(graph, point, { limit: 24 }).map(edge => ({ wayId: edge.wayId,
@@ -259,11 +293,15 @@ export function diagnoseOsmRoute(a, b, graph) {
   return { origin: pointA, destination: pointB, candidates: { origin: describe(pointA), destination: describe(pointB) }, variants };
 }
 
-export function routeOnOsmGraph(a, b, graph, { strategy = 'balanced', candidateLimit = 96 } = {}) {
+export function routeOnOsmGraph(a, b, graph, { strategy = 'balanced', candidateLimit = 96, startAnchor = null, endAnchor = null } = {}) {
   if (!a || !b || !graph) return { valid: false, coordinates: [], reason: 'Brak załadowanego lokalnego grafu drogowego.' };
   const pointA = [Number(a.lat), Number(a.lng)], pointB = [Number(b.lat), Number(b.lng)];
-  const starts = candidatesFor(graph, pointA, candidateLimit);
-  const targets = candidatesFor(graph, pointB, candidateLimit).map(edge => ({ ...edge,
+  const anchoredStart = startAnchor ? anchorCandidate(graph, startAnchor, pointA, 'start') : null;
+  const anchoredEnd = endAnchor ? anchorCandidate(graph, endAnchor, pointB, 'end') : null;
+  if (anchoredStart?.error || anchoredEnd?.error) return { valid: false, coordinates: [], source: 'Geofabrik OSM regional extract',
+    algorithm: 'referencja krawędzi wersjonowanego grafu', reason: anchoredStart?.error || anchoredEnd?.error, maxSnapDistanceKm: Infinity };
+  const starts = startAnchor ? [anchoredStart] : candidatesFor(graph, pointA, candidateLimit);
+  const targets = (endAnchor ? [anchoredEnd] : candidatesFor(graph, pointB, candidateLimit)).map(edge => ({ ...edge,
     partialKm: graph.lengthsMm[edge.edge] / 1e6 * edge.t,
     partialMs: graph.timesMs[edge.edge] * edge.t }));
   if (!starts.length || !targets.length) return { valid: false, coordinates: [], source: 'OpenStreetMap / Geofabrik', algorithm: 'Dijkstra po skierowanym grafie OSM', reason: `Nie znaleziono dopuszczalnej drogi w promieniu ${MAX_SNAP_KM * 1000} m od ${!starts.length ? 'przystanku początkowego' : 'przystanku końcowego'}.`, maxSnapDistanceKm: Infinity };

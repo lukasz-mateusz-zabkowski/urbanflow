@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import { attachStops, CITIES, KRAKOW_STARTS } from '../public/js/cities.js';
-import { decodeRoutingGraphBinary, diagnoseOsmRoute, registerRoutingGraph, routeLineDetails } from '../public/js/routing.js?v=14';
+import { decodeRoutingGraphBinary, diagnoseOsmRoute, registerRoutingGraph, routeLineDetails } from '../public/js/routing.js?v=15';
 import { UrbanFlowGame } from '../public/js/game.js';
 import { lineMetrics } from '../public/js/transport.js';
 import { buildTransportGraph } from '../public/js/passengers.js';

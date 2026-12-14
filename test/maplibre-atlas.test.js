@@ -11,13 +11,14 @@ import {
   atlasBuildingIllustrativeHeight,
   atlasBuildingPaletteIndex,
   buildAtlasCityStyle,
-  buildTransitFeatureCollection
+  buildTransitFeatureCollection,
+  routeDragMoved
 } from '../public/js/maplibre-atlas-adapter.js';
 
 test('versioned local Krakow PMTiles payload matches its manifest checksum and licensing metadata', async () => {
   const packageInfo = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const lockInfo = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
-  assert.equal(packageInfo.version, '2.10.5-alpha');
+  assert.equal(packageInfo.version, '2.10.6-alpha');
   assert.equal(lockInfo.packages[''].version, packageInfo.version);
   const manifest = JSON.parse(await readFile(new URL('../public/data/atlas-city/manifest.json', import.meta.url), 'utf8'));
   const tileArchive = await readFile(new URL('../public/data/atlas-city/krakow-shortbread.pmtiles', import.meta.url));
@@ -149,12 +150,12 @@ test('Atlas City, Network and Midnight are distinct MapLibre style documents ove
   assert.deepEqual(paint(midnight, 'osm-land', 'fill-color'), '#1b3432');
 });
 
-test('2.10.5 invalidates cached application and renderer bundle URLs', async () => {
+test('2.10.6 invalidates cached application and renderer bundle URLs', async () => {
   const main = await readFile(new URL('../public/js/main.js', import.meta.url), 'utf8');
   const index = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-  assert.match(main, /atlas-maplibre\.js\?v=2105/);
-  assert.match(index, /main\.js\?v=34/);
-  assert.match(index, /styles\.css\?v=30/);
+  assert.match(main, /atlas-maplibre\.js\?v=2106/);
+  assert.match(index, /styles\.css\?v=31/);
+  assert.match(index, /main\.js\?v=35/);
 });
 
 test('Krakow landmark register uses stable OSM-linked locations and original illustrated assets', async () => {
@@ -445,6 +446,71 @@ test('transit overlay snapshots preserve route order, map coordinates, and sourc
   assert.equal(collection.features[2].properties.transportType, 'tram');
   assert.equal(collection.features[2].properties.heading, 42);
   assert.deepEqual(snapshot, before);
+});
+
+test('MapLibre exposes distinct draggable features for each adjacent stop segment without changing the route overlay', () => {
+  const collection = buildTransitFeatureCollection({ lines: [{ id: 'L1', color: '#ff6600', type: 'bus',
+    segments: [[[50.06, 19.94], [50.065, 19.95]], [[50.065, 19.95], [50.07, 19.96]]] }] });
+  const line = collection.features.find(feature => feature.properties.featureType === 'line');
+  const segments = collection.features.filter(feature => feature.properties.featureType === 'line-segment');
+  assert.ok(line, 'normal route remains available for rendering and selection');
+  assert.equal(segments.length, 2);
+  assert.deepEqual(segments.map(feature => feature.properties.routeSegmentIndex), [0, 1]);
+  assert.ok(segments.every(feature => feature.properties.lineId === 'L1' && feature.geometry.type === 'LineString'));
+});
+
+test('MapLibre renders the exact persisted route geometry while keeping edit segments separate', () => {
+  const committed = [[50.06, 19.94], [50.065, 19.95], [50.07, 19.96]];
+  const snappedHitTargets = [[[50.06, 19.94], [50.065, 19.95], [50.065, 19.95]], [[50.065, 19.95], [50.07, 19.96]]];
+  const collection = buildTransitFeatureCollection({ lines: [{ id: 'L1', color: '#ff6600', type: 'bus',
+    coordinates: committed, segments: snappedHitTargets }] });
+  const route = collection.features.find(feature => feature.id === 'line:L1');
+  const targets = collection.features.filter(feature => feature.properties.featureType === 'line-segment');
+  assert.deepEqual(route.geometry.coordinates.map(([lng, lat]) => [lat, lng]), committed);
+  assert.equal(targets.length, 2, 'separate road anchors remain available to drag editing');
+});
+
+test('route waypoint edit hit targets are enabled only for the selected line and stay separate from stop insertion', () => {
+  const visibility = [];
+  const adapter = Object.create(MapLibreAtlasCityAdapter.prototype);
+  adapter.map = { setLayoutProperty: (...args) => visibility.push(args), getCanvas: () => ({ style: {} }) };
+  adapter.loaded = true; adapter.disposed = false;
+  assert.equal(adapter.setRouteEditing('L1', true), true);
+  assert.equal(adapter.routeEditLineId, 'L1');
+  assert.equal(visibility.at(-1)[2], 'visible');
+  assert.equal(adapter.setRouteEditing(null, false), false);
+  assert.equal(adapter.routeEditLineId, null);
+  assert.equal(visibility.at(-1)[2], 'none');
+});
+
+test('route editor treats a click as selection and only starts a route drag after deliberate pointer movement', () => {
+  assert.equal(routeDragMoved({ x: 100, y: 80 }, { x: 103, y: 82 }), false);
+  assert.equal(routeDragMoved({ x: 100, y: 80 }, { x: 106, y: 80 }), true);
+  assert.equal(routeDragMoved(null, { x: 10, y: 10 }), false);
+});
+
+test('touch-shaped MapLibre drag events preview and stage a waypoint without panning the map', () => {
+  const events = [];
+  const adapter = Object.create(MapLibreAtlasCityAdapter.prototype);
+  const dragPan = { enabled: true, isEnabled() { return this.enabled; }, disable() { this.enabled = false; }, enable() { this.enabled = true; } };
+  Object.assign(adapter, {
+    map: { dragPan, getCanvas: () => ({ style: {} }), getSource: name => ({ setData: data => events.push({ name, data }) }) },
+    routeEditLineId: 'L1', routeDrag: null, routeDragLastPosition: null,
+    onRouteWaypointDrop: (...args) => events.push({ drop: args })
+  });
+  adapter.routeDragStart = adapter.handleRouteDragStart.bind(adapter);
+  adapter.routeDragMove = adapter.handleRouteDragMove.bind(adapter);
+  adapter.routeDragEnd = adapter.handleRouteDragEnd.bind(adapter);
+  let prevented = false;
+  adapter.routeDragStart({ features: [{ properties: { lineId: 'L1', routeSegmentIndex: 2 },
+    geometry: { type: 'LineString', coordinates: [[19.94, 50.06], [19.95, 50.07]] } }],
+  lngLat: { lng: 19.945, lat: 50.065 }, point: { x: 100, y: 80 }, preventDefault: () => { prevented = true; } });
+  adapter.routeDragMove({ lngLat: { lng: 19.946, lat: 50.066 }, point: { x: 108, y: 80 } });
+  adapter.routeDragEnd({ lngLat: { lng: 19.946, lat: 50.066 } });
+  assert.equal(prevented, true);
+  assert.equal(dragPan.enabled, true, 'map panning is restored after the touch drag ends');
+  assert.equal(events.some(event => event.name === 'urbanflow-route-drag' && event.data.features.length === 1), true);
+  assert.deepEqual(events.find(event => event.drop).drop, ['L1', 2, { lat: 50.066, lng: 19.946 }]);
 });
 
 test('MapLibre planning snapshot includes unserved real stops and preserves preview road geometry', () => {

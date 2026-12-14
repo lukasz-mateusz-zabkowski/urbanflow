@@ -6,7 +6,7 @@ import { createTramInfrastructure, planTrackSegments, commitTrackPlan, trackSegm
   validateTramInfrastructure, buildManualTramGeometry, routeOnPlayerTramTracks } from '../public/js/tramway.js';
 import { UrbanFlowGame } from '../public/js/game.js';
 import { CITIES } from '../public/js/cities.js';
-import { registerRoutingGraph } from '../public/js/routing.js?v=14';
+import { registerRoutingGraph } from '../public/js/routing.js?v=15';
 import { validateState } from '../public/js/storage.js';
 
 const manifest = JSON.parse(await readFile(new URL('../public/data/routing/krakow.json', import.meta.url), 'utf8'));

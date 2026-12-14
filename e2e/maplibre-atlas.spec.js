@@ -342,6 +342,7 @@ test('real Krakow campaign builds and runs a player-selected bus line in Atlas V
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(output, 'actual-krakow-campaign-bus-atlas-vector-mobile-390x844.png'), animations: 'disabled' });
   await page.evaluate(() => window.__urbanflowAtlasVector.map.jumpTo({ center: [19.9347031, 50.0537945], zoom: 16 }));
+  await page.waitForFunction(() => window.__urbanflowAtlasVector?.map?.isMoving() === false);
   await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector?.visibleBuildingCount || 0)).toBeGreaterThan(0);
   await expect.poll(() => page.evaluate(() => window.__urbanflowAtlasVector?.protectedMarkers?.size || 0)).toBe(1);
   const wawelLabels = await page.locator('.atlas-protected-anchor__label,.atlas-osm-heritage-label .atlas-osm-label-name').allTextContents();

@@ -60,6 +60,18 @@ export function validateState(s, city) {
       || l.tramControlPoints.some(point => !Array.isArray(point) || point.length !== 2 || !finite(point[0]) || !finite(point[1]) || Math.abs(point[0]) > 90 || Math.abs(point[1]) > 180))) return false;
     if (l.routeGeometry !== undefined && (!Array.isArray(l.routeGeometry) || l.routeGeometry.length < 2 || l.routeGeometry.length > 500
       || l.routeGeometry.some(item => !Array.isArray(item) || item.length !== 2 || !finite(item[0]) || !finite(item[1]) || Math.abs(item[0]) > 90 || Math.abs(item[1]) > 180))) return false;
+    if (l.routeWaypoints !== undefined && (!Array.isArray(l.routeWaypoints) || l.routeWaypoints.length > 32
+      || l.routeWaypoints.some((item, index) => !plain(item) || typeof item.graphVersion !== 'string' || !item.graphVersion || item.graphVersion.length > 100
+        || !integer(item.wayId) || item.wayId < 1 || !integer(item.fromNode) || !integer(item.toNode) || item.fromNode === item.toNode
+        || !Number.isInteger(item.level) || Math.abs(item.level) > 16 || !finite(item.fractionAlongDirectedEdge)
+        || item.fractionAlongDirectedEdge < 0 || item.fractionAlongDirectedEdge > 1 || !Array.isArray(item.coordinate)
+        || item.coordinate.length !== 2 || !finite(item.coordinate[0]) || !finite(item.coordinate[1])
+        || Math.abs(item.coordinate[0]) > 90 || Math.abs(item.coordinate[1]) > 180
+        || !integer(item.afterStopIndex) || item.afterStopIndex >= l.stops.length - 1
+        || typeof item.fromStopId !== 'string' || item.fromStopId.length > 100 || item.fromStopId !== l.stops[item.afterStopIndex]
+        || typeof item.toStopId !== 'string' || item.toStopId.length > 100 || item.toStopId !== l.stops[item.afterStopIndex + 1]
+        || !integer(item.sequence) || (index > 0 && item.sequence <= l.routeWaypoints[index - 1].sequence)
+        || (item.offsetMeters !== undefined && (!nonnegative(item.offsetMeters) || item.offsetMeters > 120))))) return false;
     const optionalStats = ['boardings', 'revenuePerHour', 'costPerHour', 'avgWaitMinutes', 'waitMinutesTotal', 'waiting', 'onboard', 'passengerKm', 'subsidy', 'idleCostPerHour'];
     if (optionalStats.some(key => l.stats[key] !== undefined && !nonnegative(l.stats[key]))) return false;
     if (l.stats.balancePerHour !== undefined && !finite(l.stats.balancePerHour)) return false;

@@ -8,6 +8,11 @@ const EMPTY_COLLECTION = Object.freeze({ type: 'FeatureCollection', features: []
 const BUILDING_PALETTE = ['#e7d2bd', '#ead8c3', '#dfc9b5', '#eee0cb', '#e3d4c2', '#e9d8bd'];
 const protocolsByMapLibre = new WeakMap();
 const GREEN_LAND_KINDS = ['forest', 'park', 'garden', 'grass', 'grassland', 'meadow', 'orchard', 'recreation_ground', 'village_green', 'scrub'];
+
+export function routeDragMoved(start, end, threshold = 6) {
+  if (!start || !end || !Number.isFinite(start.x) || !Number.isFinite(start.y) || !Number.isFinite(end.x) || !Number.isFinite(end.y)) return false;
+  return Math.hypot(end.x - start.x, end.y - start.y) >= threshold;
+}
 const ATLAS_STYLE_PAINT = Object.freeze({
   city: Object.freeze({}),
   network: Object.freeze({
@@ -246,9 +251,11 @@ function pointFeature(kind, item, position) {
 }
 
 function normalizeLineParts(line) {
-  const parts = Array.isArray(line.segments) ? line.segments
-    : Array.isArray(line.coordinates) && Array.isArray(line.coordinates[0]?.[0]) ? line.coordinates
-      : [line.coordinates];
+  // Render the persisted route geometry when supplied; segments are editing
+  // hit targets and may include road-snapping seams not present in the route.
+  const parts = Array.isArray(line.coordinates) && Array.isArray(line.coordinates[0]?.[0]) ? line.coordinates
+    : Array.isArray(line.coordinates) ? [line.coordinates]
+      : Array.isArray(line.segments) ? line.segments : [];
   return parts.map(part => (part || [])
     .filter(point => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]))
     .map(([lat, lng]) => [lng, lat]))
@@ -274,6 +281,14 @@ export function buildTransitFeatureCollection(snapshot = {}) {
         ? { type: 'LineString', coordinates: coordinates[0] }
         : { type: 'MultiLineString', coordinates }
     });
+    for (const [routeSegmentIndex, segment] of (line.segments || []).entries()) {
+      const segmentCoordinates = (segment || []).filter(point => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]))
+        .map(([lat, lng]) => [lng, lat]);
+      if (segmentCoordinates.length < 2) continue;
+      features.push({ type: 'Feature', id: `line-segment:${String(line.id)}:${routeSegmentIndex}`,
+        properties: { featureType: 'line-segment', lineId: String(line.id), routeSegmentIndex, selected: Boolean(line.selected) },
+        geometry: { type: 'LineString', coordinates: segmentCoordinates } });
+    }
   }
   for (const [index, path] of (snapshot.preview?.segments || []).entries()) {
     const coordinates = (path || []).filter(point => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1])).map(([lat, lng]) => [lng, lat]);
@@ -297,13 +312,14 @@ export function buildTransitFeatureCollection(snapshot = {}) {
 }
 
 export class MapLibreAtlasCityAdapter {
-  constructor({ maplibre = maplibregl, pmtilesUrl, onLineSelect = null, onStopSelect = null, onMapClick = null, onLandmarkSelect = null, onFallback = null } = {}) {
+  constructor({ maplibre = maplibregl, pmtilesUrl, onLineSelect = null, onStopSelect = null, onMapClick = null, onRouteWaypointDrop = null, onLandmarkSelect = null, onFallback = null } = {}) {
     if (!pmtilesUrl) throw new TypeError('A PMTiles URL is required.');
     this.maplibre = maplibre;
     this.pmtilesUrl = pmtilesUrl;
     this.onLineSelect = onLineSelect;
     this.onStopSelect = onStopSelect;
     this.onMapClick = onMapClick;
+    this.onRouteWaypointDrop = onRouteWaypointDrop;
     this.onLandmarkSelect = onLandmarkSelect;
     this.onFallback = onFallback;
     this.map = null;
@@ -320,10 +336,13 @@ export class MapLibreAtlasCityAdapter {
     this.lastBuildingsViewportKey = null;
     this.lastBuildingsFeatureSignature = null;
     this.buildingRefreshStats = { viewportCacheHits: 0, lowZoomSkips: 0, sourceQueries: 0, rawFeatures: 0, duplicateFeatures: 0, geometryProcessed: 0, visibleFeatures: 0, sourceUpdates: 0, lastDurationMs: 0 };
+    this.visibleBuildingCount = 0;
     this.lastBuildingsFeatureKeys = new Set();
     this.buildingJobToken = 0;
     this.lastTransitStaticSignature = null;
     this.lastTransitStaticFeatures = [];
+    this.routeEditLineId = null;
+    this.routeDrag = null;
   }
 
   initialize(container, { center = DEFAULT_CENTER, zoom = 14.25, workspace = 'transport' } = {}) {
@@ -376,6 +395,7 @@ export class MapLibreAtlasCityAdapter {
     const map = this.map;
     this.loaded = true;
     map.addSource('urbanflow-transit', { type: 'geojson', data: { type: 'FeatureCollection', features: this.lastTransitStaticFeatures } });
+    map.addSource('urbanflow-route-drag', { type: 'geojson', data: EMPTY_COLLECTION });
     if (typeof map.addImage === 'function') {
       map.addImage('atlas-green-canopy', canopyPatternImage(), { pixelRatio: 2 });
       map.addImage('atlas-roof-terracotta', roofPatternImage('terracotta'), { pixelRatio: 2 });
@@ -387,6 +407,8 @@ export class MapLibreAtlasCityAdapter {
     this.refreshProtectedSites();
     map.addLayer({ id: 'urbanflow-transit-casing', type: 'line', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'line'], paint: { 'line-color': '#fffdf6', 'line-width': ['case', ['boolean', ['get', 'selected'], false], 10, 7], 'line-opacity': 0.96 } });
     map.addLayer({ id: 'urbanflow-transit-routes', type: 'line', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'line'], paint: { 'line-color': ['get', 'color'], 'line-width': ['case', ['boolean', ['get', 'selected'], false], 6.8, 4.2], 'line-opacity': 0.98 } });
+    map.addLayer({ id: 'urbanflow-editable-segments', type: 'line', source: 'urbanflow-transit', filter: ['all', ['==', ['get', 'featureType'], 'line-segment'], ['==', ['get', 'selected'], true]], layout: { visibility: 'none' }, paint: { 'line-color': '#f0b443', 'line-width': 18, 'line-opacity': 0.12, 'line-blur': 1.2 } });
+    map.addLayer({ id: 'urbanflow-route-drag-preview', type: 'line', source: 'urbanflow-route-drag', paint: { 'line-color': '#f0a92e', 'line-width': 7, 'line-dasharray': [2, 1.6], 'line-opacity': 0.96 } });
     map.addLayer({ id: 'urbanflow-transit-preview-casing', type: 'line', source: 'urbanflow-transit', filter: ['in', ['get', 'featureType'], ['literal', ['preview', 'preview-access']]], paint: { 'line-color': '#fffdf6', 'line-width': 9, 'line-opacity': 0.94 } });
     map.addLayer({ id: 'urbanflow-transit-preview', type: 'line', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'preview'], paint: { 'line-color': ['get', 'color'], 'line-width': 5.5, 'line-dasharray': [2, 1.5], 'line-opacity': 0.98 } });
     map.addLayer({ id: 'urbanflow-transit-preview-access', type: 'line', source: 'urbanflow-transit', filter: ['==', ['get', 'featureType'], 'preview-access'], paint: { 'line-color': ['get', 'color'], 'line-width': 3.5, 'line-dasharray': [1, 1.6], 'line-opacity': 0.96 } });
@@ -408,6 +430,15 @@ export class MapLibreAtlasCityAdapter {
       const lineId = event?.features?.[0]?.properties?.id;
       if (lineId) this.onLineSelect?.(lineId);
     });
+    this.routeDragStart = this.handleRouteDragStart.bind(this);
+    this.routeDragMove = this.handleRouteDragMove.bind(this);
+    this.routeDragEnd = this.handleRouteDragEnd.bind(this);
+    map.on('mousedown', 'urbanflow-editable-segments', this.routeDragStart);
+    map.on('touchstart', 'urbanflow-editable-segments', this.routeDragStart);
+    map.on('mousemove', this.routeDragMove);
+    map.on('touchmove', this.routeDragMove);
+    map.on('mouseup', this.routeDragEnd);
+    map.on('touchend', this.routeDragEnd);
     map.on('click', 'urbanflow-transit-stops', event => {
       const stopId = event?.features?.[0]?.properties?.id;
       if (stopId) this.onStopSelect?.(String(stopId));
@@ -461,6 +492,58 @@ export class MapLibreAtlasCityAdapter {
   updateVehicles(vehicles) {
     this.syncVehicleMarkers(vehicles || []);
     return this.vehicleMarkers.size;
+  }
+
+  setRouteEditing(lineId, enabled = true) {
+    const active = Boolean(enabled && lineId && this.map && this.loaded && !this.disposed);
+    this.routeEditLineId = active ? String(lineId) : null;
+    this.cancelRouteDrag();
+    try { this.map?.setLayoutProperty?.('urbanflow-editable-segments', 'visibility', active ? 'visible' : 'none'); } catch { /* Optional until the style is loaded. */ }
+    return active;
+  }
+
+  handleRouteDragStart(event) {
+    const feature = event?.features?.[0], properties = feature?.properties;
+    if (!this.routeEditLineId || !properties || String(properties.lineId) !== this.routeEditLineId || !event.lngLat) return;
+    const coordinates = feature.geometry?.coordinates;
+    if (feature.geometry?.type !== 'LineString' || !Array.isArray(coordinates) || coordinates.length < 2) return;
+    event.preventDefault?.();
+    this.routeDrag = { lineId: this.routeEditLineId, segmentIndex: Number(properties.routeSegmentIndex), endpoints: [coordinates[0], coordinates.at(-1)],
+      wasDragPanEnabled: this.map.dragPan?.isEnabled?.() !== false, startPoint: event.point, moved: false };
+    this.map.dragPan?.disable?.();
+    if (this.map.getCanvas) this.map.getCanvas().style.cursor = 'grabbing';
+  }
+
+  handleRouteDragMove(event) {
+    if (!this.routeDrag || !event.lngLat) return;
+    if (!this.routeDrag.moved && !routeDragMoved(this.routeDrag.startPoint, event.point)) return;
+    this.routeDrag.moved = true;
+    this.updateRouteDragPreview(event.lngLat);
+  }
+
+  handleRouteDragEnd(event) {
+    if (!this.routeDrag) return;
+    const state = this.routeDrag;
+    const lngLat = event?.lngLat || this.routeDragLastPosition;
+    this.cancelRouteDrag();
+    if (state.moved && lngLat && Number.isInteger(state.segmentIndex)) this.onRouteWaypointDrop?.(state.lineId, state.segmentIndex, { lat: lngLat.lat, lng: lngLat.lng });
+  }
+
+  updateRouteDragPreview(lngLat) {
+    if (!this.routeDrag || !lngLat || !Number.isFinite(lngLat.lat) || !Number.isFinite(lngLat.lng)) return;
+    this.routeDragLastPosition = lngLat;
+    const [start, end] = this.routeDrag.endpoints;
+    this.map?.getSource?.('urbanflow-route-drag')?.setData?.({ type: 'FeatureCollection', features: [{ type: 'Feature',
+      properties: { lineId: this.routeDrag.lineId, routeSegmentIndex: this.routeDrag.segmentIndex },
+      geometry: { type: 'LineString', coordinates: [start, [lngLat.lng, lngLat.lat], end] } }] });
+  }
+
+  cancelRouteDrag() {
+    const state = this.routeDrag;
+    this.routeDrag = null; this.routeDragLastPosition = null;
+    this.map?.getSource?.('urbanflow-route-drag')?.setData?.(EMPTY_COLLECTION);
+    if (state?.wasDragPanEnabled) this.map?.dragPan?.enable?.();
+    if (this.map?.getCanvas) this.map.getCanvas().style.cursor = '';
   }
 
   updateAnalytics(features, signature = null) {
@@ -543,6 +626,29 @@ export class MapLibreAtlasCityAdapter {
       const token = ++this.buildingJobToken;
       let index = 0, geometryProcessed = 0, processingMs = 0;
       const now = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const scheduleChunk = () => {
+        if (typeof globalThis.requestIdleCallback !== 'function') {
+          if (typeof window !== 'undefined' && typeof setTimeout === 'function') setTimeout(() => processChunk(null), 0);
+          else processChunk({ timeRemaining: () => 50 });
+          return;
+        }
+        let settled = false;
+        let fallbackTimer;
+        const run = deadline => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(fallbackTimer);
+          processChunk(deadline);
+        };
+        const idleHandle = globalThis.requestIdleCallback(run, { timeout: 100 });
+        // A continuously busy map can starve idle callbacks in some browsers.
+        // Bound each chunk's wait while still yielding between short jobs.
+        fallbackTimer = setTimeout(() => {
+          if (settled) return;
+          globalThis.cancelIdleCallback?.(idleHandle);
+          run(null);
+        }, 160);
+      };
       const finish = () => {
         if (this.disposed || token !== this.buildingJobToken) return;
         this.buildingRefreshStats.duplicateFeatures = Math.max(0, geometryProcessed - features.length);
@@ -578,13 +684,10 @@ export class MapLibreAtlasCityAdapter {
         }
         processingMs += Math.max(0, now() - chunkStartedAt);
         if (index < sourceFeatures.length) {
-          if (typeof globalThis.requestIdleCallback === 'function') globalThis.requestIdleCallback(processChunk, { timeout: 100 });
-          else if (typeof window !== 'undefined') setTimeout(() => processChunk(null), 0);
+          scheduleChunk();
         } else finish();
       };
-      if (typeof globalThis.requestIdleCallback === 'function') globalThis.requestIdleCallback(processChunk, { timeout: 100 });
-      else if (typeof window !== 'undefined' && typeof setTimeout === 'function') setTimeout(() => processChunk(null), 0);
-      else while (index < sourceFeatures.length) processChunk({ timeRemaining: () => 50 });
+      scheduleChunk();
       return true;
     } catch (error) {
       this.lastError = error;

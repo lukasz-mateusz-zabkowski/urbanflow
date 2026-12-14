@@ -1,7 +1,8 @@
 import { haversineKm, lineMetrics } from './transport.js?v=10';
-import { decodeRoutingGraphBinary, routeOnOsmGraph } from './routing-osm.js?v=3';
-export { decodeRoutingGraphBinary } from './routing-osm.js?v=3';
-export { diagnoseOsmRoute } from './routing-osm.js?v=3';
+import { decodeRoutingGraphBinary, routeOnOsmGraph, snapRouteWaypoint } from './routing-osm.js?v=4';
+export { decodeRoutingGraphBinary } from './routing-osm.js?v=4';
+export { snapRouteWaypoint } from './routing-osm.js?v=4';
+export { diagnoseOsmRoute } from './routing-osm.js?v=4';
 
 const SURFACE_TYPES = new Set(['bus', 'tram']);
 const RAIL_TYPES = new Set(['suburban', 'intercity']);
@@ -14,8 +15,8 @@ export function registerRoutingGraph(cityId, manifest, roadBuffer = null, tramBu
   if (!manifest?.metadata?.graphVersion) throw new Error('Routing graph manifest is missing its version metadata.');
   const registered = graphRegistry.get(cityId) || { metadata: manifest.metadata, road: null, tram: null };
   registered.metadata = manifest.metadata;
-  if (roadBuffer) registered.road = decodeRoutingGraphBinary(roadBuffer, manifest.bounds);
-  if (tramBuffer) registered.tram = decodeRoutingGraphBinary(tramBuffer, manifest.bounds);
+  if (roadBuffer) { registered.road = decodeRoutingGraphBinary(roadBuffer, manifest.bounds); registered.road.graphVersion = manifest.metadata.graphVersion; }
+  if (tramBuffer) { registered.tram = decodeRoutingGraphBinary(tramBuffer, manifest.bounds); registered.tram.graphVersion = manifest.metadata.graphVersion; }
   graphRegistry.set(cityId, registered);
   return manifest.metadata;
 }
@@ -46,6 +47,13 @@ export function getRoutingGraphStatus(cityId) {
   return item ? { loaded: Boolean(item.road), roadLoaded: Boolean(item.road), tramLoaded: Boolean(item.tram), version: item.metadata.graphVersion, source: item.metadata.source,
     roadNodes: item.road?.nodeCount || 0, roadEdges: item.road?.edgeCount || 0, tramNodes: item.tram?.nodeCount || 0 }
     : { loaded: false, loading: [...graphLoads.keys()].some(key => key.startsWith(`${cityId}:`)) };
+}
+
+export function snapRouteWaypointForCity(cityId, point, type = 'bus') {
+  const registered = graphRegistry.get(cityId);
+  const graph = registered?.[type === 'tram' ? 'tram' : 'road'];
+  if (!graph) return { valid: false, reason: 'Graf drogowy nie jest załadowany.' };
+  return snapRouteWaypoint(point, graph, registered.metadata.graphVersion);
 }
 const coordinate = point => [Number(point.lat), Number(point.lng)];
 const key = ([lat, lng]) => `${lat.toFixed(6)},${lng.toFixed(6)}`;
@@ -131,7 +139,7 @@ function shortestPath(graph, start, target) {
 const routeDistance = coordinates => coordinates.slice(1).reduce((sum, item, index) => sum + haversineKm(
   { lat: coordinates[index][0], lng: coordinates[index][1] }, { lat: item[0], lng: item[1] }), 0);
 
-export function routeSegmentDetails(a, b, type, city, provider = null) {
+export function routeSegmentDetails(a, b, type, city, provider = null, routeOptions = {}) {
   if (!a || !b) return { coordinates: [], distanceKm: 0, source: 'brak danych', algorithm: 'brak', reason: 'Nie wybrano obu punktów.', mode: routingMode(type), valid: false };
   const direct = [coordinate(a), coordinate(b)];
   const directDistanceKm = routeDistance(direct);
@@ -154,7 +162,7 @@ export function routeSegmentDetails(a, b, type, city, provider = null) {
       source: 'Geofabrik OSM regional extract', algorithm: 'lokalny graf OSM',
       reason: type === 'tram' ? 'Brak wiarygodnego grafu torowisk tramwajowych dla tego obszaru.' : 'Brak grafu dla pojazdu.',
       mode: routingMode(type), valid: false };
-    return { ...routeOnOsmGraph(a, b, graph), mode: routingMode(type) };
+    return { ...routeOnOsmGraph(a, b, graph, { startAnchor: routeOptions.startAnchor, endAnchor: routeOptions.endAnchor }), mode: routingMode(type) };
   }
   if (typeof window !== 'undefined' && SURFACE_TYPES.has(type)) return { coordinates: [], distanceKm: 0, directDistanceKm,
     detourRatio: Infinity, source: 'lokalny graf OSM (niedostępny)', algorithm: 'brak trasowania',
@@ -210,11 +218,31 @@ export function polylineDistanceKm(coordinates = []) {
   return routeDistance(coordinates);
 }
 
-export function routeLineDetails(stops, type, city, provider = null, minuteOfDay = 720) {
+export function routeLineDetails(stops, type, city, provider = null, minuteOfDay = 720, { routeWaypoints = [] } = {}) {
   const byId = new Map((city?.points || []).map(point => [point.id, point]));
   const points = (stops || []).map(id => byId.get(id)).filter(Boolean);
   if (points.length < 2) return { coordinates: [], distanceKm: 0, travelMinutes: 0, source: 'brak danych', algorithm: 'brak', reason: 'Potrzebne są co najmniej dwa punkty.', mode: routingMode(type), valid: false };
-  const segments = points.slice(1).map((point, index) => routeSegmentDetails(points[index], point, type, city, provider));
+  const segments = points.slice(1).flatMap((point, index) => {
+    const anchors = (routeWaypoints || []).filter(item => item?.afterStopIndex === index);
+    if (!anchors.length) return [{ ...routeSegmentDetails(points[index], point, type, city, provider), routeSegmentIndex: index }];
+    if (anchors.some(item => item.fromStopId !== points[index].id || item.toStopId !== point.id)) return [{ valid: false, coordinates: [], distanceKm: 0,
+      source: 'zapisany przebieg', algorithm: 'kontrola kolejności przystanków', mode: routingMode(type), detourRatio: Infinity,
+      reason: 'Kolejność przystanków zmieniła się względem zapisanego punktu przebiegu. Przywróć automatyczny przebieg tego odcinka i ponownie wskaż drogę.' }];
+    const graphVersion = graphRegistry.get(city?.id)?.metadata?.graphVersion;
+    if (anchors.some(item => item.graphVersion !== graphVersion)) return [{ valid: false, coordinates: [], distanceKm: 0,
+      source: 'zapisany przebieg', algorithm: 'kontrola wersji grafu', mode: routingMode(type), detourRatio: Infinity,
+      reason: 'Ręczny punkt przebiegu należy do innej wersji grafu. Zapisano go bez zmian; wybierz przywrócenie automatycznego przebiegu albo ponownie ustaw punkt.' }];
+    const ordered = anchors.map(item => ({ lat: item.coordinate[0], lng: item.coordinate[1], anchor: item }));
+    const routePoints = [{ ...points[index], anchor: null }, ...ordered, { ...point, anchor: null }];
+    const routed = [];
+    for (let part = 1; part < routePoints.length; part += 1) {
+      const start = routePoints[part - 1], end = routePoints[part];
+      routed.push({ ...routeSegmentDetails(start, end, type, city, provider, {
+        startAnchor: start.anchor || null, endAnchor: end.anchor || null
+      }), routeSegmentIndex: index });
+    }
+    return routed;
+  });
   const coordinates = segments.reduce((all, item) => all.concat(all.length ? item.coordinates.slice(1) : item.coordinates), []);
   const vehiclePaths = segments.map(item => item.vehicleCoordinates || item.roadCoordinates || item.coordinates);
   const stopConnectors = [];
