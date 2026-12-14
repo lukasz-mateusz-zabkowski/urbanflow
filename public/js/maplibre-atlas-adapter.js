@@ -617,6 +617,10 @@ export class MapLibreAtlasCityAdapter {
         this.buildingRefreshStats.lastDurationMs = Math.max(0, (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt);
         return false;
       }
+      // Do not cache an empty viewport while PMTiles is still loading its visible
+      // vector tiles. MapLibre emits another idle event after the source settles;
+      // leaving the viewport uncached lets that event process the real features.
+      if (typeof this.map.isSourceLoaded === 'function' && !this.map.isSourceLoaded('osm')) return false;
       const sourceFeatures = this.map.querySourceFeatures('osm', { sourceLayer: 'buildings' }) || [];
       const seen = new Set();
       const features = [];

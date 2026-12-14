@@ -397,6 +397,32 @@ test('Atlas building rendering reuses unchanged viewport data and avoids redunda
   adapter.dispose();
 });
 
+test('Atlas building refresh retries the same viewport after OSM tiles finish loading', async () => {
+  let sourceLoaded = false;
+  let queries = 0;
+  let painted = 0;
+  const map = {
+    getBounds: () => ({ toArray: () => [[19.92, 50.04], [19.96, 50.08]] }),
+    getZoom: () => 16,
+    isSourceLoaded: id => id === 'osm' && sourceLoaded,
+    querySourceFeatures: () => { queries++; return [{ geometry: { type: 'Polygon', coordinates: [[[19.9, 50], [19.91, 50], [19.91, 50.01], [19.9, 50]]] } }]; },
+    getSource: () => ({ setData: () => painted++ })
+  };
+  const adapter = Object.create(MapLibreAtlasCityAdapter.prototype);
+  Object.assign(adapter, { map, loaded: true, disposed: false, lastBuildingsViewportKey: null, lastBuildingsFeatureKeys: new Set(),
+    lastBuildingsFeatureSignature: null, buildingJobToken: 0, visibleBuildingCount: 0,
+    buildingRefreshStats: { viewportCacheHits: 0, sourceQueries: 0, rawFeatures: 0, duplicateFeatures: 0, geometryProcessed: 0, visibleFeatures: 0, sourceUpdates: 0, lastDurationMs: 0 } });
+
+  assert.equal(adapter.refreshAtlasBuildings(), false, 'a pending OSM source is not cached as an empty viewport');
+  assert.equal(queries, 0);
+  sourceLoaded = true;
+  assert.equal(adapter.refreshAtlasBuildings(), true, 'the same viewport is queried once its tiles are ready');
+  for (let attempt = 0; attempt < 30 && adapter.visibleBuildingCount === 0; attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(queries, 1);
+  assert.equal(adapter.visibleBuildingCount, 1);
+  assert.equal(painted, 1);
+});
+
 test('Atlas building cache does not truncate visible features above the former 12000 geometry cap', () => {
   const calls = [];
   const geometryFor = index => ({ type: 'Polygon', coordinates: [[[19.9 + index / 1e6, 50], [19.9001 + index / 1e6, 50], [19.9001 + index / 1e6, 50.0001], [19.9 + index / 1e6, 50]]] });
